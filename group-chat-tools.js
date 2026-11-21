@@ -3,6 +3,7 @@ function installGroupChatTools(api, sidebar, menu) {
   const states = api.featureStates || {};
   const needs = states.next_chat_needing_me === 'ready';
   const sorts = states.group_sort_modes === 'ready';
+  const snoozing = needs && states.request_snooze === 'ready';
   if (!needs && !sorts) return;
   const runtime = () => window.cscGroupActivity;
   const snapshot = () => runtime()?.snapshot() || {groups:[], waiting:[]};
@@ -25,10 +26,12 @@ function installGroupChatTools(api, sidebar, menu) {
     .csc-group-counts{display:flex;gap:.45em;align-items:center;font:11px/1.3 system-ui;padding:0 .6em 2px 1.2em;color:var(--color-text-secondary,GrayText)}
     .csc-group-counts button{font:inherit;color:var(--color-text-primary,CanvasText);text-decoration:underline;text-underline-offset:.15em;cursor:pointer}
     #csc-next-feedback{font-size:12px;padding:0 10px}#csc-next-feedback:empty{display:none}
-    #csc-sort-group{width:min(24rem,90vw);padding:18px;border:1px solid GrayText;border-radius:12px;margin:auto;background:Canvas;color:CanvasText;font:14px/1.4 system-ui}
-    #csc-sort-group::backdrop{background:#0005}#csc-sort-group h2{font-size:1.1em;margin:0 0 12px}
-    #csc-sort-group label{display:grid;gap:4px;margin:10px 0}#csc-sort-group select,#csc-sort-group button{font:inherit;background:Canvas;color:CanvasText;border:1px solid GrayText;border-radius:5px;padding:5px}
-    #csc-sort-group button{cursor:pointer}#csc-sort-group :focus-visible,.csc-group-counts :focus-visible{outline:2px solid Highlight;outline-offset:2px}`;
+    :is(#csc-sort-group,#csc-request-snoozes){width:min(24rem,90vw);padding:18px;border:1px solid GrayText;border-radius:12px;margin:auto;background:Canvas;color:CanvasText;font:14px/1.4 system-ui}
+    :is(#csc-sort-group,#csc-request-snoozes)::backdrop{background:#0005}:is(#csc-sort-group,#csc-request-snoozes) h2{font-size:1.1em;margin:0 0 12px}
+    :is(#csc-sort-group,#csc-request-snoozes) label{display:grid;gap:4px;margin:10px 0}:is(#csc-sort-group,#csc-request-snoozes) :is(select,button){font:inherit;background:Canvas;color:CanvasText;border:1px solid GrayText;border-radius:5px;padding:5px}
+    :is(#csc-sort-group,#csc-request-snoozes) button{cursor:pointer}:is(#csc-sort-group,#csc-request-snoozes) :focus-visible,.csc-group-counts :focus-visible{outline:2px solid Highlight;outline-offset:2px}
+    #csc-request-snoozes{max-height:78vh;overflow:auto}#csc-request-snoozes article{padding:8px 0;border-top:1px solid GrayText}
+    #csc-request-snoozes article p{margin:3px 0;overflow-wrap:anywhere}#csc-request-snoozes [role=status]{margin:6px 0}`;
   document.head.append(style);
   const feedback = make('div');
   feedback.id = 'csc-next-feedback';
@@ -133,6 +136,70 @@ function installGroupChatTools(api, sidebar, menu) {
     box.showModal();
     (initial ? mode : group).focus();
   }
+  function openSnoozes() {
+    if (!runtime()?.snooze) return;
+    dialog?.close();
+    const previous=document.activeElement,box=make('dialog'),title=make('h2','Waiting requests');
+    dialog=box; box.id='csc-request-snoozes'; title.id='csc-request-snoozes-title';
+    box.setAttribute('aria-labelledby',title.id); box.append(title);
+    const label=make('label','Snooze duration'),duration=make('select');
+    for(const [value,text] of [['15','15 minutes'],['60','1 hour'],['tomorrow','Until tomorrow at 9 AM']])duration.add(new Option(text,value));
+    label.append(duration);box.append(label);
+    const list=make('div'),notice=make('p');notice.setAttribute('role','status');
+    box.append(list,notice);
+    let lastKey=null;
+    const undo=button('Undo snooze',box,()=>{
+      if(lastKey&&runtime().wake(lastKey))notice.textContent='Request returned to the queue.';
+      lastKey=null;undo.hidden=true;
+    });
+    undo.hidden=true;
+    const done=button('Done',box,()=>box.close());
+    function delay() {
+      if(duration.value!=='tomorrow')return Number(duration.value)*60000;
+      const now=new Date(),tomorrow=new Date(now);
+      tomorrow.setDate(tomorrow.getDate()+1);tomorrow.setHours(9,0,0,0);
+      return tomorrow-now;
+    }
+    function renderRequests() {
+      const state=snapshot(),snoozed=state.snoozed||[],fragment=document.createDocumentFragment();
+      const focusKey=list.contains(document.activeElement)?document.activeElement.dataset.requestKey:null;
+      let restoreFocus;
+      for(const [items,heading] of [[state.waiting,'Waiting'],[snoozed,'Snoozed']]){
+        if(!items.length)continue;
+        fragment.append(make('h3',heading));
+        for(const row of items){
+          const article=make('article'),name=row.title||row.project||'Chat';
+          article.setAttribute('aria-label',name);article.append(make('strong',name));
+          if(row.project&&row.project!==name)article.append(make('p',row.project));
+          article.append(make('p',row.prompt||row.label));
+          if(row.until)article.append(make('p','Returns '+new Date(row.until).toLocaleString()));
+          const action=button(row.until?'Wake now':'Snooze',article,()=>{
+            const ok=row.until?runtime().wake(row.requestKey):runtime().snooze(row.requestKey,delay());
+            if(!ok){notice.textContent='This request changed. Check the current queue.';return;}
+            if(row.until){lastKey=null;notice.textContent='Request returned to the queue.';}
+            else{lastKey=row.requestKey;notice.textContent='Request snoozed.';}
+          });
+          action.disabled=!row.requestKey;
+          if(action.disabled)action.title='Waiting for the request identifier.';
+          else action.dataset.requestKey=row.requestKey;
+          if(focusKey&&focusKey===row.requestKey)restoreFocus=action;
+          fragment.append(article);
+        }
+      }
+      if(!state.waiting.length&&!snoozed.length)fragment.append(make('p','No pending requests.'));
+      list.replaceChildren(fragment);
+      undo.hidden=!lastKey||!snoozed.some(row=>row.requestKey===lastKey);
+      if(focusKey)(restoreFocus||done).focus();
+    }
+    box.addEventListener('close',()=>{
+      window.removeEventListener('csc-group-activity',renderRequests);
+      box.remove();
+      if(dialog===box){dialog=null;if(previous?.isConnected)previous.focus();}
+    },{once:true});
+    window.addEventListener('csc-group-activity',renderRequests);
+    document.body.append(box);renderRequests();box.showModal();duration.focus();
+  }
+  if(snoozing)button('Manage waiting requests…',menu,openSnoozes);
   if (sorts) {
     button('Sort chats in a group…',menu,()=>openSort());
     window.addEventListener('csc-group-sort',e=>openSort(e.detail?.key,e.detail?.label));
@@ -154,7 +221,8 @@ function installGroupChatTools(api, sidebar, menu) {
         attributeFilter:['data-app-action-sidebar-project-id','data-app-action-sidebar-section-heading']});
     }
     const state = snapshot(), waiting = state.waiting, first = waiting[0];
-    const nextLabel = 'Next chat needing me' + (waiting.length ? ' ('+waiting.length+')' : '');
+    const waitingChats = new Set(waiting.map(row=>row.thread)).size;
+    const nextLabel = 'Next chat needing me' + (waitingChats ? ' ('+waitingChats+')' : '');
     if (launcher.textContent!==nextLabel) launcher.textContent=nextLabel;
     launcher.title = [first?.title, first?.prompt || first?.label, first ? null : 'No chats waiting', 'Ctrl+Alt+J'].filter(Boolean).join(' · ');
     if (!host) return;

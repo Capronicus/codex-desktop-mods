@@ -42,7 +42,12 @@ function cscGetActivity(){
       if(state!=="input"&&state!=="approval"&&state!=="active")return {state,at,thread};
       const data=get(p.ok,{hostId,threadId:thread}),title=data?.summary?.title||"",turn=data?.latestTurnId||null;
       if(state==="active")return {state,at,thread,hostId,title,turn};
-      return {state,at,thread,hostId,title,...cscRequestDetails(pending,data?.requests,state,turn)};
+      const classifyMcp=params=>{
+        const form=params&&n("aYPm").$(params);
+        if(!form)return null;
+        return ["formElicitation","openaiForm","legacyOpenAIForm"].includes(form.kind)?"input":"approval";
+      };
+      return {state,at,thread,hostId,title,...cscRequestDetails(pending,data?.requests,state,turn,classifyMcp)};
     }
   });
 }

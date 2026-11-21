@@ -77,7 +77,11 @@
       }
       return list;
     }
-    return {canonical,worktree,fileLocation,mentions,edits};
+    function identity(worktree,file) {
+      if(!worktree || !file)return null;
+      return JSON.stringify(process.platform==='win32'?[worktree.toLowerCase(),file.toLowerCase()]:[worktree,file]);
+    }
+    return {canonical,worktree,fileLocation,identity,mentions,edits};
   }
 
   function makeHistoryReader() {
@@ -234,7 +238,7 @@
       const requests=new Map();
       const turns=new Map();
       function turn(id) {
-        if (!turns.has(id)) turns.set(id,{turn:id,records:[],actions:[],questions:new Map(),date:null,startedAt:null,closedAt:null,completedAt:null,status:null});
+        if (!turns.has(id)) turns.set(id,{turn:id,cwd,records:[],actions:[],questions:new Map(),date:null,startedAt:null,closedAt:null,completedAt:null,status:null});
         return turns.get(id);
       }
       await lines(entry,bytes=>{
@@ -262,7 +266,7 @@
             const target=turn(current), date=iso(row.timestamp);
             target.startedAt??=date;target.date??=date;target.status??='running';
             if(p.thread_id===entry.thread)target.direct=true;
-            if(row.type==='turn_context' && typeof p.cwd==='string' && path.isAbsolute(p.cwd))cwd=p.cwd;
+            if(row.type==='turn_context' && typeof p.cwd==='string' && path.isAbsolute(p.cwd))target.cwd=cwd=p.cwd;
           }
           return;
         }
@@ -360,10 +364,10 @@
           if(unique.has(key))continue;unique.add(key);actions.push(data);
         }
         const date=[group.date,...messages.map(m=>m.date),...actions.map(a=>a.date)].filter(Boolean).sort().at(-1)||null;
-        result.push({turn:group.turn,messages,actions,date,direct:!!group.direct,startedAt:group.startedAt,closedAt:group.closedAt,
+        result.push({turn:group.turn,cwd:group.cwd,messages,actions,date,direct:!!group.direct,startedAt:group.startedAt,closedAt:group.closedAt,
           status:group.status,completedAt:group.completedAt,question:[...group.questions.values()].at(-1)||null});
       }
-      return {thread:entry.thread,fork,turns:result,project,projectId,worktree:await evidence.worktree(await evidence.canonical(checkout)),title:entry.title || first || 'Untitled chat'};
+      return {thread:entry.thread,cwd:checkout,fork,turns:result,project,projectId,worktree:await evidence.worktree(await evidence.canonical(checkout)),title:entry.title || first || 'Untitled chat'};
     }
     const info=({thread,title,project,projectId,date,archived})=>({thread,title,project,projectId,date,archived});
     return {files,read,
@@ -383,11 +387,11 @@
     const fileTools=makeFileEvidence();
     db.exec(`
       CREATE TABLE messages (thread TEXT, ord INTEGER, turn TEXT, item TEXT, role TEXT, date TEXT, text TEXT, folded TEXT, PRIMARY KEY(thread,ord)) WITHOUT ROWID;
-      CREATE TABLE paths (thread TEXT, ord INTEGER, mode TEXT, turn TEXT, item TEXT, role TEXT, date TEXT, text TEXT, file TEXT, worktree TEXT, folded TEXT, direct INTEGER, PRIMARY KEY(thread,ord)) WITHOUT ROWID;
+      CREATE TABLE paths (thread TEXT, ord INTEGER, mode TEXT, turn TEXT, item TEXT, role TEXT, date TEXT, text TEXT, file TEXT, worktree TEXT, folded TEXT, direct INTEGER, identity TEXT, PRIMARY KEY(thread,ord)) WITHOUT ROWID;
       CREATE TABLE turns (thread TEXT, ord INTEGER, id TEXT, date TEXT, start TEXT, waiting INTEGER, direct INTEGER, data TEXT, PRIMARY KEY(thread,ord)) WITHOUT ROWID;
       CREATE INDEX turn_id ON turns(thread,id);`);
     const insert=db.prepare('INSERT INTO messages VALUES (?,?,?,?,?,?,?,?)');
-    const pathInsert=db.prepare('INSERT INTO paths VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
+    const pathInsert=db.prepare('INSERT INTO paths VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
     const turnInsert=db.prepare('INSERT INTO turns VALUES (?,?,?,?,?,?,?,?)');
     const remove=['messages','paths','turns'].map(name=>db.prepare('DELETE FROM '+name+' WHERE thread=?'));
     function drop(id){for(const stmt of remove)stmt.run(id);}
@@ -397,6 +401,20 @@
         (mode!='edited' OR direct=1 OR (? AND NOT EXISTS(
           SELECT 1 FROM turns parent WHERE parent.thread=? AND parent.id=paths.turn)))
       ORDER BY ord DESC LIMIT ?`);
+    // An edit can be older than the chat's most recent activity. Collect exact
+    // path matches before paginating, so order is always by edit timestamp.
+    db.exec(`CREATE INDEX exact_edits ON paths(thread,identity) WHERE mode='edited';
+      CREATE TEMP TABLE file_hits (client INTEGER, thread TEXT, ord INTEGER, turn TEXT, date TEXT, title TEXT,
+        project TEXT, archived INTEGER, label TEXT, PRIMARY KEY(client,thread,ord)) WITHOUT ROWID;
+      CREATE INDEX file_hits_time ON file_hits(client,date DESC,thread,ord DESC)`);
+    const clearHits=db.prepare('DELETE FROM file_hits WHERE client=?');
+    const collectHits=db.prepare(`INSERT INTO file_hits
+      SELECT ?,thread,ord,turn,date,?,?,?,text FROM paths WHERE thread=? AND mode='edited' AND identity=? AND
+      (direct=1 OR (? AND NOT EXISTS(SELECT 1 FROM turns parent WHERE parent.thread=? AND parent.id=paths.turn)))`);
+    const readHits=db.prepare(`SELECT thread,turn,date,title,project,archived,label FROM file_hits WHERE client=?
+      ORDER BY date DESC,thread,ord DESC LIMIT ? OFFSET ?`);
+    const turnCwd=db.prepare("SELECT json_extract(data,'$.cwd') AS cwd FROM turns WHERE thread=? AND id=?");
+    const fileSessions=new Map();
     const versions=new Map(), sessions=new Map(), evidenceSessions=new Map(), limit=30;
     async function load(entry) {
       const prev=versions.get(entry.thread);
@@ -409,7 +427,7 @@
         let ord=0, fileOrd=0, turnOrd=0;
         for(const t of parsed.turns) {
           const actions=t.actions || [];
-          const summary={turn:t.turn,date:t.date,status:t.status,startedAt:t.startedAt,closedAt:t.closedAt,completedAt:t.completedAt,
+          const summary={turn:t.turn,cwd:t.cwd,date:t.date,status:t.status,startedAt:t.startedAt,closedAt:t.closedAt,completedAt:t.completedAt,
             needsInput:!!t.question,question:t.question,actions,
             prompt:(t.messages.find(m=>m.role==='user')?.text || '').slice(0,650),
             reply:(t.messages.findLast(m=>m.role==='assistant')?.text || '').slice(0,950)};
@@ -420,17 +438,17 @@
             for (const file of fileTools.mentions(m.text)) {
               const i=body.indexOf(file), start=Math.max(0,i-55);
               const snippet=i<0?file:body.slice(start,i+Math.min(file.length,180)+50);
-              pathInsert.run(entry.thread,++fileOrd,'mentioned',t.turn,m.item,m.role,m.date,snippet,file,null,file.replaceAll('\\','/').toLowerCase(),0);
+              pathInsert.run(entry.thread,++fileOrd,'mentioned',t.turn,m.item,m.role,m.date,snippet,file,null,file.replaceAll('\\','/').toLowerCase(),0,null);
             }
           }
           for (const action of actions) if(action.kind==='edit') {
             pathInsert.run(entry.thread,++fileOrd,'edited',t.turn,null,'assistant',action.date,action.action+' '+action.file,
-              action.file,action.worktree,(action.worktree?require('node:path').resolve(action.worktree,action.file):action.file).replaceAll('\\','/').toLowerCase(),Number(!!action.direct));
+              action.file,action.worktree,(action.worktree?require('node:path').resolve(action.worktree,action.file):action.file).replaceAll('\\','/').toLowerCase(),Number(!!action.direct),fileTools.identity(action.worktree,action.file));
           }
         }
         db.exec('COMMIT');
       } catch(e){db.exec('ROLLBACK');throw e;}
-      const cached={version,title:parsed.title,project:parsed.project,projectId:parsed.projectId,worktree:parsed.worktree,fork:parsed.fork};
+      const cached={version,cwd:parsed.cwd,title:parsed.title,project:parsed.project,projectId:parsed.projectId,worktree:parsed.worktree,fork:parsed.fork};
       versions.set(entry.thread,cached);
       return cached;
     }
@@ -536,11 +554,57 @@
       }
       return {project:state.projectId,threads,skipped:state.skipped,cursor:next};
     }
+    function localReference(value) {
+      let ref=value.trim();
+      if(/^file:/i.test(ref)) {
+        try { ref=require('node:url').fileURLToPath(new URL(ref)); }
+        catch { return null; }
+      } else if (/^[a-z][a-z\d+.\-]*:\/\//i.test(ref)) return null;
+      else if (/^[a-z][a-z\d+.\-]*:/i.test(ref) && !/^[a-z]:[\\/]/i.test(ref) &&
+                 !/^.+:\d+(?::\d+)?$/.test(ref)) return null;
+      ref=ref.replace(/#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i,'').replace(/:\d+(?::\d+)?$/,'');
+      return ref && !ref.includes('\0') ? ref : null;
+    }
+    async function fileHistory({client,fileRequest}) {
+      const {thread,turn,path:reference,cursor}=fileRequest;
+      const signature=JSON.stringify([thread,turn,reference]);
+      let state=fileSessions.get(client);
+      if(!cursor){
+        clearHits.run(client);fileSessions.delete(client);
+        const files=await reader.files(), entry=files.get(thread), ref=localReference(reference);
+        const meta=entry && await load(entry);
+        const cwd=turn && turnCwd.get(thread,turn)?.cwd || meta?.cwd;
+        const resolved=ref && await fileTools.fileLocation(ref,cwd);
+        if(!resolved?.worktree) return {file:ref??reference,worktree:null,rows:[],cursor:null,scanning:false,skipped:0};
+        state={signature,entries:[...files.values()],files,index:0,offset:0,skipped:0,...resolved};
+        state.identity=fileTools.identity(state.worktree,state.file);
+        fileSessions.set(client,state);
+      }else if(!state || signature!==state.signature || cursor!==state.cursor)throw Error('File history changed. Reopen it.');
+      const stop=Date.now()+200;
+      while(state.index<state.entries.length){
+        const entry=state.entries[state.index++];
+        try {
+          const meta=await load(entry), parent=meta.fork && state.files.get(meta.fork);
+          if(parent)await load(parent);
+          collectHits.run(client,meta.title,meta.project,Number(entry.archived),entry.thread,state.identity,
+            Number(!meta.fork||!!parent),parent?.thread||'');
+        }catch{state.skipped++;}
+        if(Date.now()>=stop)break;
+      }
+      const scanning=state.index<state.entries.length;
+      const hits=scanning?[]:readHits.all(client,limit+1,state.offset);
+      const rows=hits.slice(0,limit).map(({archived,...row})=>({...row,archived:!!archived}));
+      state.offset+=rows.length;
+      const more=scanning || hits.length>limit;
+      state.cursor=more?randomUUID():null;
+      if(!more){clearHits.run(client);fileSessions.delete(client);}
+      return {file:state.file,worktree:state.worktree,rows,scanning,cursor:state.cursor,skipped:state.skipped};
+    }
     // Serialize worker tasks. The database and cursors are process-private.
     let queue=Promise.resolve();
     parentPort.on('message',m=>{queue=queue.then(async()=>{
-      if(m.close){sessions.delete(m.client);return;}
-      try {parentPort.postMessage({id:m.id,value:m.evidence?await projectEvidence(m.evidence):await search(m)});}
+      if(m.close){sessions.delete(m.client);fileSessions.delete(m.client);clearHits.run(m.client);return;}
+      try {parentPort.postMessage({id:m.id,value:m.fileRequest?await fileHistory(m):m.evidence?await projectEvidence(m.evidence):await search(m)});}
       catch {parentPort.postMessage({id:m.id,error:'Local history search could not finish. Search again.'});}
     });});
   }
@@ -561,7 +625,7 @@
   }
   function send(payload) {
     const id=++serial,w=service();
-    return new Promise((resolve,reject)=>{pending.set(id,{client:payload.client,resolve,reject});
+    return new Promise((resolve,reject)=>{pending.set(id,{client:payload.client,search:!!payload.query,resolve,reject});
       try {w.ref();w.postMessage({id,...payload});}
       catch(e){pending.delete(id);reject(e);}
     });
@@ -575,14 +639,25 @@
     const date=v=>v==null?null:new Date(v).toISOString();
     return send({evidence:{project,threads,thread,latest:raw?.latest===true,since:date(raw.since),until:date(raw.until),cursor:raw.cursor||null}});
   };
-  ipcMain.handle('local-history:search',async(event,raw,cursor=null,filters={})=>{
+  function desktopClient(event) {
     if(!event.senderFrame || event.senderFrame!==event.sender.mainFrame || !/^app:\/\/-\/(?:index|detached-window)\.html(?:[?#]|$)/.test(event.senderFrame.url))
-      throw Error('History search requires a desktop window.');
-    if(typeof raw!=='string' || !raw.trim() || raw.length>240 || (cursor!=null && (typeof cursor!=='string' || !/^[a-f\d-]{36}$/i.test(cursor))))
-      throw Error('Enter up to 240 characters.');
+      throw Error('Local history requires a desktop window.');
     const sender=event.sender, client=sender.id;
     if(!clients.has(sender)){clients.add(sender);sender.once?.('destroyed',()=>worker?.postMessage({close:true,client}));}
-    if([...pending.values()].some(p=>p.client===client)) throw Error('A previous search is still finishing. Try again.');
+    return client;
+  }
+  ipcMain.handle('local-history:file',async(event,raw)=>{
+    const client=desktopClient(event);
+    if(!uuid.test(raw?.thread) || raw.turn!=null && !uuid.test(raw.turn) ||
+       typeof raw.path!=='string' || !raw.path.trim() || raw.path.length>4096 || /[\x00-\x1f]/.test(raw.path) ||
+       raw.cursor!=null && !uuid.test(raw.cursor))throw Error('Choose a file path from a local chat.');
+    return send({client,fileRequest:{thread:raw.thread,turn:raw.turn||null,path:raw.path,cursor:raw.cursor||null}});
+  });
+  ipcMain.handle('local-history:search',async(event,raw,cursor=null,filters={})=>{
+    const client=desktopClient(event);
+    if(typeof raw!=='string' || !raw.trim() || raw.length>240 || (cursor!=null && (typeof cursor!=='string' || !/^[a-f\d-]{36}$/i.test(cursor))))
+      throw Error('Enter up to 240 characters.');
+    if([...pending.values()].some(p=>p.client===client && p.search)) throw Error('A previous search is still finishing. Try again.');
     const options={mode:filters?.mode||'text',projectOnly:filters?.projectOnly===true,
       thread:uuid.test(filters?.thread)?filters.thread:null,
       project:typeof filters?.project==='string' && filters.project.length<=300?filters.project:null};

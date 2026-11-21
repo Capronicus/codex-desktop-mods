@@ -3,34 +3,45 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
-      - 'sidebar-*.js'
-      - 'chat-*.js'
-      - 'sidebar-colours.py'
-      - 'windows_mods.py'
-      - 'renderer_updates.py'
-      - 'renderer-modules.json'
-      - 'chat-details-*.cjs'
-      - 'manager.py'
-      - 'server.py'
-      - 'compatibility.py'
+      - '*.js'
+      - '*.cjs'
+      - '*.py'
+      - 'renderer*.json'
       - 'tools/**'
       - 'tests/**'
       - '.github/workflows/windows.yml'
   push:
     branches: [main, codex/device-chat-actions, windows-port, codex/sidebar-palette, codex/chat-controls, codex/device-origins, codex/mod-controls, codex/pet-controls, codex/recover-desktop-metadata]
+    tags: ['v*']
 permissions:
   contents: read
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Read plain and compressed chat histories
-        run: node tests/chat-details.cjs
+      - name: Test chat activity, search and per-project evidence on Windows
+        run: >
+          node --test --test-concurrency=1 tests/sidebar-activity.cjs tests/chat-details.cjs
+          tests/history-search.cjs tests/project-insights.cjs tests/chat-review.cjs tests/saved-work-sessions.cjs
+      - name: Set up the release test browser
+        shell: pwsh
+        run: |
+          $toolsDir = Join-Path $env:RUNNER_TEMP 'desktop-mods-browser'
+          npm install --prefix $toolsDir --no-save --no-audit --no-fund --ignore-scripts playwright-core@1.57.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $modules = Join-Path $toolsDir 'node_modules'
+          "NODE_PATH=$modules" >> $env:GITHUB_ENV
+          node (Join-Path $modules 'playwright-core/cli.js') install chromium --only-shell
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Exercise release controls in Chromium
+        run: >
+          node --test --test-concurrency=1 tests/group-chat-tools.cjs
+          tests/project-insights-ui.cjs tests/chat-review-ui.cjs tests/file-history-ui.cjs tests/saved-work-sessions-ui.cjs
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -39,6 +50,9 @@ jobs:
       - name: Check the catalogue report and recorded renderer modules
         run: |
           python tests/catalogue_report.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/feature_compatibility.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tests/renderer_fixtures.py
       - name: Install the official ChatGPT desktop package
         shell: powershell

@@ -11,15 +11,16 @@ function installLocalHistorySearch() {
     .csc-history .history-filters{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:8px}.csc-history select,.csc-history label{font:inherit}.csc-history label input[type=checkbox]{width:auto;margin-right:5px}.csc-history select{background:Canvas;color:CanvasText;border:1px solid #8888;border-radius:6px;padding:3px 6px}
     .csc-history button{font:inherit;color:inherit;cursor:pointer}.csc-history header button,.csc-history footer button{border:1px solid #8886;border-radius:6px;padding:3px 8px}
     .csc-history [role=status]{font-size:.82rem;color:var(--color-text-secondary,GrayText);margin:8px 0}
-    .csc-history ul{list-style:none;padding:0;margin:0;max-height:49vh;overflow:auto}.csc-history li button{display:block;text-align:start;width:100%;padding:8px;border-radius:6px;overflow-wrap:anywhere}
+    .csc-history .history-path{overflow-wrap:anywhere;font-size:.88rem;margin:.3em 0}.csc-history :is(ul,ol){list-style:none;padding:0;margin:0;max-height:49vh;overflow:auto}.csc-history li button{display:block;text-align:start;width:100%;padding:8px;border-radius:6px;overflow-wrap:anywhere}
     .csc-history li button:hover,.csc-history li button:focus-visible{background:var(--color-background-secondary,ButtonFace)}
     .csc-history li small,.csc-history li span{display:block}.csc-history li small{color:var(--color-text-secondary,GrayText);margin:2px 0}
     .csc-history footer{margin-top:8px}.csc-history :focus-visible{outline:2px solid var(--color-text-accent,Highlight);outline-offset:1px}
   `;
   document.head.append(style);
   function el(tag,value){const node=document.createElement(tag);if(value!==undefined)node.textContent=value;return node;}
-  let dialog,sequence=0,serial=Promise.resolve();
+  let dialog,fileDialog,sequence=0,serial=Promise.resolve();
   function open(event) {
+    fileDialog?.close();
     if(dialog?.open){dialog.querySelector('input').focus();return;}
     const previous=document.activeElement, box=el('dialog'), head=el('header'), title=el('h2','Search chat history');
     dialog=box;box.className='csc-history';title.id='csc-history-heading';box.setAttribute('aria-labelledby',title.id);
@@ -99,9 +100,64 @@ function installLocalHistorySearch() {
       if(e.key==='ArrowDown'){e.preventDefault();buttons[Math.min(index+1,buttons.length-1)].focus();}
       if(e.key==='ArrowUp' && index>=0){e.preventDefault();(buttons[index-1] || field).focus();}
     });
-    box.addEventListener('close',()=>{++sequence;clearTimeout(timer);dialog=null;box.remove();if(!navigating && previous?.isConnected)previous.focus();},{once:true});
+    box.addEventListener('close',()=>{clearTimeout(timer);if(dialog===box){++sequence;dialog=null;}box.remove();if(!navigating && !dialog?.open && !fileDialog?.open && previous?.isConnected)previous.focus();},{once:true});
     document.body.append(box);box.showModal();field.focus();
   }
+  function openFile(event) {
+    const {thread,turn,path}=event.detail || {};
+    if(!thread || typeof path!=='string' || !path.trim() || typeof bridge.fileHistory!=='function')return;
+    const previous=document.activeElement;
+    dialog?.close();fileDialog?.close();
+    const box=el('dialog'), head=el('header'), title=el('h2','File history across chats'), close=el('button','Close');
+    fileDialog=box;box.className='csc-history';title.id='csc-file-history-heading';box.setAttribute('aria-labelledby',title.id);
+    close.type='button';close.onclick=()=>box.close();head.append(title,close);
+    const file=el('p',path), root=el('p');file.className=root.className='history-path';
+    const status=el('p','Finding recorded edits…');status.setAttribute('role','status');
+    const list=el('ol');list.setAttribute('aria-label','Recorded edits, newest first');
+    const foot=el('footer'), more=el('button','Show more');more.type='button';more.hidden=true;foot.append(more);
+    box.append(head,file,root,status,list,foot);
+    let cursor=null,navigating=false,busy=false;
+    const current=()=>box.open && box===fileDialog;
+    function addEdit(row) {
+      const li=el('li'),button=el('button'),date=new Date(row.date);button.type='button';
+      const stamp=row.date && Number.isFinite(date.valueOf())?date.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):'Time unavailable';
+      button.append(el('strong',row.title||'Untitled chat'),el('small',[stamp,row.project,row.archived?'Archived':'',row.thread.slice(0,8)].filter(Boolean).join(' · ')),el('span',row.label));
+      button.onclick=()=>{navigating=true;box.close();window.dispatchEvent(new CustomEvent('csc-resume',{
+        detail:{thread:row.thread,turn:row.turn,role:'turn',source:'file-history'}
+      }));};
+      li.append(button);list.append(li);
+    }
+    async function readEdits() {
+      if(busy)return;
+      busy=true;more.hidden=true;
+      try {
+        do {
+          const page=await bridge.fileHistory({thread,turn,path,cursor});
+          if(!current())return;
+          file.textContent=page.file || path;
+          root.textContent=page.worktree?'Worktree · '+page.worktree:'';
+          if(!page.worktree){status.textContent='The Git worktree for this path could not be identified.';return;}
+          for(const row of page.rows)addEdit(row);
+          cursor=page.cursor;
+          if(!page.scanning){
+            const count=list.children.length;
+            status.textContent=(count?count+' recorded edit'+(count===1?'':'s')+(cursor?' shown, newest first.':', newest first.'):'No recorded edits for this path.')+
+              (page.skipped?' Some local histories could not be read.':'');
+            more.textContent='Show more';more.hidden=!cursor;return;
+          }
+          status.textContent='Checking current and archived chats for recorded edits…';
+        } while(cursor && current());
+      } catch {
+        if(current()){cursor=null;status.textContent='File history could not finish. Try again.';more.textContent='Try again';more.hidden=false;}
+      } finally {busy=false;}
+    }
+    more.onclick=()=>{if(!cursor)list.replaceChildren();readEdits();};
+    box.addEventListener('close',()=>{if(fileDialog===box)fileDialog=null;box.remove();
+      if(!navigating && !dialog?.open && !fileDialog?.open && previous?.isConnected)previous.focus();
+    },{once:true});
+    document.body.append(box);box.showModal();close.focus();readEdits();
+  }
+  window.addEventListener('csc-file-history',openFile);
   window.addEventListener('csc-open-history-search',open);
   window.addEventListener('keydown',e=>{
     if(e.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase()!=='k')return;

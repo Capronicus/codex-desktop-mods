@@ -65,6 +65,7 @@ async function probe(url) {
         for (let n=0;n<40 && !await evaluate("!!document.querySelector('#csc-saved-views select')");n++) await wait(100);
         assert.ok(await evaluate("!!document.querySelector('#csc-saved-views select')"),'saved views opened using the Store catalogue');
         await evaluate("document.querySelector('#csc-saved-views summary').click()");
+        await require('./store-workflow.cjs').verifyWorkflow('http://127.0.0.1:'+new URL(url).port,'Windows QA');
         await evaluate('window.localChatDetails.openModControls()');
         const panel = 'document.querySelector(\'webview[title="Mod Controls"]\')';
         for (let i = 0; i < 80 && !await evaluate(`!!${panel}`); i++) await wait(250);

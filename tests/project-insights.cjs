@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const {randomUUID}=require('node:crypto'),{DatabaseSync}=require('node:sqlite'),{execFileSync}=require('node:child_process');
 (async()=>{
-  const home=await fs.mkdtemp(path.join(os.tmpdir(),'project-insights-'));
+  const home=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'project-insights-')));
   const saved=process.env.CODEX_HOME,base=Date.parse('2026-11-20T12:00:00Z'),offset=n=>new Date(base+n*1000).toISOString();
   const ids=Array.from({length:7},randomUUID),turns=Array.from({length:8},randomUUID);
   const [a,b,c,d,e,f,g]=ids;

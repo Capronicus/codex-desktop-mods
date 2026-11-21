@@ -1,4 +1,5 @@
 """Exercise the official Store package on a disposable Windows CI runner."""
+from contextlib import contextmanager
 import json
 import mmap
 import os
@@ -13,6 +14,21 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import windows_mods as mods
 from windows_plugin_discovery import install_and_check_servers
+
+
+@contextmanager
+def offline_model():
+    model = subprocess.Popen(['node', str(Path(__file__).with_name('store-offline-model.cjs'))],
+                             stdout=subprocess.PIPE, text=True)
+    try:
+        port = int(model.stdout.readline().strip())
+        if not 0 < port <= 65535:
+            raise RuntimeError('The local fixture did not return a listening port.')
+        yield port
+    finally:
+        model.terminate()
+        model.wait(timeout=10)
+        model.stdout.close()
 
 
 def main():
@@ -35,7 +51,7 @@ def main():
     exe = runtime / mods.EXE
     with (runtime / mods.ASAR).open('rb') as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as archive:
         assert archive.find(b'{id:"mod-controls",icon:') >= 0, 'Missing floating pet menu action'
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, offline_model() as model_port:
         profile = Path(tmp) / 'profile'
         # Package activation starts with the registered account's environment.
         # Use the fresh CI account's normal Codex home to exercise actual discovery.
@@ -48,8 +64,9 @@ def main():
         (home/'desktop-mod-controls.json').write_text(json.dumps({'branchLines':False,'petMotion':False}))
         now = int(time.time() * 1000)
         (home/'auth.json').write_text(json.dumps({'auth_mode':'apikey','OPENAI_API_KEY':'local-offline-fixture'}))
-        (home/'config.toml').write_text('model_provider="offline"\nmodel="fixture"\n'
-            '[model_providers.offline]\nname="Offline"\nbase_url="http://127.0.0.1:1/v1"\nwire_api="responses"\n')
+        (home/'config.toml').write_text('features.default_mode_request_user_input=true\n'
+            'model_provider="offline"\nmodel="offline-test"\n'
+            f'[model_providers.offline]\nname="Offline"\nbase_url="http://127.0.0.1:{model_port}/v1"\nwire_api="responses"\n')
         (home/'.codex-global-state.json').write_text(json.dumps({
             'electron-persisted-atom-state':{'last_completed_onboarding':now,
                 'electron:onboarding-projectless-completed':True,'electron:onboarding-welcome-pending':False,
@@ -101,7 +118,7 @@ def main():
                     if page:
                         print('Started real modded desktop renderer in registered package context.',flush=True)
                         subprocess.run(['node',str(Path(__file__).with_name('windows_renderer.cjs')),
-                                        page['webSocketDebuggerUrl']],check=True,timeout=65)
+                                        page['webSocketDebuggerUrl']],check=True,timeout=240)
                         return
                 time.sleep(1)
             raise RuntimeError('Modded renderer did not start: ' + str([u.split('?')[0] for u in urls]))

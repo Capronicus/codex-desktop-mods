@@ -29,6 +29,10 @@ For local message search, open **Search chat history** in the sidebar or press *
 
 Choose **Next chat needing me** or press **Ctrl+Alt+J** to open the oldest outstanding Codex question or approval. Select a waiting count next to a project or section to restrict the jump to that group. Right-click a group for **Sort chats in this group…** or open **Saved views → Sort chats in a group…** and choose the group and order.
 
+In **Saved views → Manage waiting requests…**, snooze an individual question or approval for 15 minutes, one hour or until tomorrow at 9 AM local time. **Wake now** returns it early. Only requests still pending return to the queue.
+
 Use **Project catch-up** for finished chats, recorded file edits and unresolved questions since your last visit. When two running chats have edited the same file in the same Git worktree, **Shared files** links to both turns. In **Ctrl+K** choose **Files mentioned** or **Files edited** and optionally **Current project only**.
+
+Right-click a local file path and choose **File history across chats…** for recorded edits in the same worktree. Select a result to jump to its turn. **Saved views → Saved work sessions…** saves named sets of local chats and their reading positions. Opening a session restores its last active chat and shows the other members in the sidebar.
 
 For compatibility after a desktop update, call `desktop_mods_compatibility`. Report available features and the reasons any were disabled. Include affected module IDs and roles if the tool returns them. The installed renderer also exposes its running feature report through **Saved views → Feature compatibility…**.

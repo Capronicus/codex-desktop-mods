@@ -170,27 +170,39 @@ function installProjectInsights() {
           summary.skipped+=Number(page.skipped)||0;cursor=page.cursor;
         }while(cursor);
         const state=runtime(),busyThreads=new Set(state.running||[]),latest=new Map(summary.latest.map(row=>[row.thread,row]));
-        const nativeWaiting=new Set();
         const questions=new Map(summary.questions.filter(row=>latest.get(row.thread)?.turn===row.turn).map(row=>[row.thread,row]));
+        // The transcript still contains an unanswered question while its
+        // live request is snoozed. A subsequent live request is added below.
+        for(const wait of state.snoozed||[]){
+          busyThreads.add(wait.thread);
+          const recorded=questions.get(wait.thread);
+          if(recorded && (!wait.turn || wait.turn===recorded.turn))questions.delete(wait.thread);
+        }
+        const liveRequests=new Map();
         for(const wait of state.waiting||[]){
           if(!uuid.test(wait.thread) || !(wait.groupKeys?.includes('project:'+project) || chatProject(wait.thread)===project))continue;
-          busyThreads.add(wait.thread);nativeWaiting.add(wait.thread);
+          busyThreads.add(wait.thread);
           const recorded=questions.get(wait.thread),fallback=(!wait.turn || wait.turn===recorded?.turn)?recorded:null,last=latest.get(wait.thread);
-          questions.set(wait.thread,{thread:wait.thread,title:wait.title||data.chats.get(wait.thread)?.title||fallback?.title||'Untitled chat',
+          const key=wait.requestKey||wait.thread;
+          liveRequests.set(key,{thread:wait.thread,title:wait.title||data.chats.get(wait.thread)?.title||fallback?.title||'Untitled chat',
             turn:wait.turn||fallback?.turn||(!last?.closed && last?.turn)||null,item:wait.item||fallback?.item||null,role:'assistant',
-            text:wait.prompt||fallback?.text||wait.label||(wait.kind==='approval'?'Approval requested':'Waiting for input'),date:fallback?.date||wait.since});
+            text:wait.prompt||fallback?.text||wait.label||(wait.kind==='approval'?'Approval requested':'Waiting for input'),
+            date:fallback?.date||new Date(wait.since).toISOString()});
         }
+        for(const row of liveRequests.values())questions.delete(row.thread);
+        for(const [key,row] of liveRequests)questions.set(key,row);
         // Some native requests omit the turn ID. Use an explicitly ongoing local
         // turn even when its last event predates the project visit.
-        const unanchored=[...questions.values()].filter(q=>!q.turn || (!nativeWaiting.has(q.thread) && Date.parse(q.date)<=current.since));
+        const unanchored=[...questions].filter(([key,q])=>!q.turn || (!liveRequests.has(key) && Date.parse(q.date)<=current.since));
         for(let i=0;i<unanchored.length;i+=32){
-          const anchors=await api.projectInsights({op:'questionTurns',threads:unanchored.slice(i,i+32).map(q=>q.thread)});
+          const page=unanchored.slice(i,i+32);
+          const anchors=await api.projectInsights({op:'questionTurns',threads:[...new Set(page.map(([,q])=>q.thread))]});
           if(!live(v))return;
           const byThread=new Map(anchors.map(a=>[a.thread,a]));
-          for(const row of unanchored.slice(i,i+32)){
+          for(const [key,row] of page){
             const anchor=byThread.get(row.thread);
-            if(!nativeWaiting.has(row.thread) && (!anchor?.question || anchor.turn!==row.turn)){questions.delete(row.thread);continue;}
-            if(anchor)questions.set(row.thread,{...row,turn:anchor.turn,item:anchor.item||row.item,text:anchor.text||row.text});
+            if(!liveRequests.has(key) && (!anchor?.question || anchor.turn!==row.turn)){questions.delete(key);continue;}
+            if(anchor)questions.set(key,{...row,turn:anchor.turn,item:row.item||anchor.item,text:row.text==='Waiting for input'?anchor.text||row.text:row.text});
           }
         }
         const finished=sortByDate(summary.finished.filter(row=>latest.get(row.thread)?.turn===row.turn && !busyThreads.has(row.thread) && !questions.has(row.thread)));

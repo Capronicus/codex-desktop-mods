@@ -92,6 +92,8 @@ function installSidebarViews() {
   if (typeof installGroupChatTools === 'function') installGroupChatTools(api,sidebarTools,menu);
   if (api.featureStates?.project_catchup === 'ready') control('Project catch-up…', () =>
     window.dispatchEvent(new Event('csc-project-catchup')), menu);
+  if (api.workSessions && api.featureStates?.saved_work_sessions === 'ready') control('Saved work sessions…', () =>
+    window.dispatchEvent(new Event('csc-work-sessions')), menu);
   sidebarTools.append(panel);
   const style = document.createElement('style');
   style.textContent = `

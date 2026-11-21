@@ -8,6 +8,8 @@
     compatibility,
     featureStates,
     searchHistory: (query, cursor, options) => ipcRenderer.invoke('local-history:search', query, cursor, options),
+    fileHistory: request => ipcRenderer.invoke('local-history:file',request),
+    workSessions: request => ipcRenderer.invoke('local-work:sessions',request),
     projectInsights: request => ipcRenderer.invoke('local-project:insights', request),
     reviewChat: request => ipcRenderer.invoke('local-chat-review:request', request),
     visuals: ipcRenderer.sendSync('local-mod-controls:visuals'),

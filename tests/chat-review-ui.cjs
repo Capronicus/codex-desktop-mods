@@ -1,8 +1,8 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const {chromium} = require('/usr/lib/chatgpt/resources/cua_node/lib/node_modules/playwright-core');
+const {launchBrowser} = require('./browser.cjs');
 (async()=>{
-  const browser=await chromium.launch({channel:'chrome',chromiumSandbox:true});
+  const browser=await launchBrowser();
   try {
     const page=await browser.newPage();page.setDefaultTimeout(4000);
     const thread='01a1aa55-1234-7000-8000-000000000001', other='01a1aa55-1234-7000-8000-000000000002';

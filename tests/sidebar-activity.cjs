@@ -1,7 +1,8 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const contents=fs.readFileSync(path.join(__dirname,'../sidebar-activity.js'),'utf8');
 const storage=new Map(),events=new EventTarget(),pendingTasks=[],effects=[];
-const dom={window:events,Event,Date,queueMicrotask:fn=>pendingTasks.push(fn),localStorage:{
+const dom={window:events,Event,Date,setTimeout,clearTimeout,queueMicrotask:fn=>pendingTasks.push(fn),localStorage:{
+  get length(){return storage.size;},key:i=>[...storage.keys()][i]??null,
   getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)
 }};
 const {create,details}=vm.runInNewContext(contents+';({create:createSidebarActivity,details:cscRequestDetails})',dom);
@@ -48,6 +49,44 @@ assert.equal(snapshot.groups.find(g=>g.key==='section:s').waiting,2);assert.equa
 api.setMode('section:s','attention');
 assert.deepEqual(keys(),[prefix+c,project,prefix+a,page,g,prefix+b]);
 api.setMode('project:p','attention');assert.deepEqual(ids(rows()),[c,a,b,d]);
+// Two actual RPCs on one turn retain independent identities and one waiting-chat count.
+const pendingInputs=[
+ {id:41,method:'item/tool/requestUserInput',params:{turnId:'t',itemId:'q',questions:[{question:'Which name?'}]}},
+ {id:42,method:'item/permissions/requestApproval',params:{turnId:'t',itemId:'p',reason:'Allow the test?'}},
+ {id:43,method:'mcpServer/elicitation/request',completed:true,params:{turnId:'t',message:'Already done'}},
+ {id:44,method:'mcpServer/elicitation/request',params:{turnId:'t',message:'Choose a size'}}];
+const both=details({source:'userInput',requestId:41},pendingInputs,'input','t',()=> 'input');
+assert.deepEqual(Array.from(both.others,r=>r.state),['approval','input']);
+metadata.set(c,{...both,onset:800});rows();sidebar();
+let prompts=api.snapshot().waiting.filter(r=>r.thread==='c');
+assert.equal(prompts.length,3);assert.equal(api.snapshot().groups.find(g=>g.key==='project:p').waiting,2);
+const firstKey=prompts.find(r=>r.prompt==='Which name?').requestKey,approvalKey=prompts.find(r=>r.prompt==='Allow the test?').requestKey,mcpKey=prompts.find(r=>r.prompt==='Choose a size').requestKey;
+assert(api.snooze(firstKey,15000));rows();sidebar();
+assert.equal(api.snapshot().waiting.filter(r=>r.thread==='c').length,2);
+assert.equal(api.snapshot().groups.find(g=>g.key==='project:p').waiting,2);assert(ids(rows()).indexOf(c)<ids(rows()).indexOf(b));
+assert(api.snooze(approvalKey,15000));assert(api.snooze(mcpKey,15000));rows();sidebar();
+assert.equal(api.snapshot().waiting.filter(r=>r.thread==='c').length,0);assert.equal(api.snapshot().groups.find(g=>g.key==='project:p').waiting,1);
+metadata.set(c,details({source:'permission'},[pendingInputs[1]],'approval','t'));states.set(c,'approval');rows();sidebar();
+assert.equal(api.snapshot().snoozed.find(r=>r.thread==='c').requestKey,approvalKey);
+assert(api.wake(approvalKey));rows();sidebar();assert.equal(api.snapshot().waiting.find(r=>r.thread==='c').prompt,'Allow the test?');
+api.wake(firstKey);api.wake(mcpKey);metadata.set(c,{onset:800,prompt:'Which file?',request:'question:1',item:'ask',turn:'turn-c'});states.set(c,'input');rows();sidebar();
+const original=api.snapshot().waiting[0].requestKey;
+assert(api.snooze(original,3600000));rows();sidebar();
+assert.deepEqual(Array.from(api.snapshot().waiting,r=>r.thread),['a']);
+assert.deepEqual(Array.from(api.snapshot().snoozed,r=>r.thread),['c']);
+assert.equal(api.snapshot().groups.find(g=>g.key==='section:s').waiting,1);
+assert.deepEqual(ids(rows()),[a,b,c,d]);assert.equal(states.get(c),'input');
+metadata.set(c,{...metadata.get(c),request:'question:2'});rows();sidebar();
+assert.equal(api.snapshot().waiting[0].thread,'c');assert.notEqual(api.snapshot().waiting[0].requestKey,original);
+assert.equal(api.snapshot().snoozed.length,0);
+// A restarted RPC transport may reuse an ordinal for a new tool item.
+metadata.set(c,{...metadata.get(c),request:'question:1',item:'replacement'});rows();sidebar();
+assert.notEqual(api.snapshot().waiting[0].requestKey,original);assert.equal(api.snapshot().snoozed.length,0);
+assert.equal(api.snooze(original,3000),false);assert.equal(api.snooze(null,10),false);assert.equal(api.snooze(original,Infinity),false);
+assert.equal(api.wake(original),true);
+metadata.set(c,{...metadata.get(c),request:'question:1',item:'ask'});rows();sidebar();
+assert(api.snooze(original,3600000));rows();sidebar();assert(api.wake(original));rows();sidebar();
+assert.deepEqual(ids(rows()),[c,a,b,d]);
 states.set(c,'idle');rows();sidebar();assert.deepEqual(Array.from(api.snapshot().waiting,r=>r.thread),['a']);assert.equal(api.snapshot().waiting[0].since,1200);
 states.set(a,'idle');rows();sidebar();assert.equal(api.snapshot().waiting.length,0);
 api.setMode('section:s','inherit');api.setMode('project:p','inherit');assert.equal(sidebar(),view);assert.equal(rows(),local);

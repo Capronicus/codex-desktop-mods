@@ -1,4 +1,4 @@
-"""Hooks for the reviewed renderer shipped in Linux build 26.1117.41037."""
+"""Per-feature hooks for the reviewed 26.1117 Linux and Microsoft Store renderers."""
 import hashlib
 import json
 import re
@@ -11,6 +11,7 @@ from renderer_updates import swap
 # The stock ASAR header includes the integrity hashes of the renderer and its
 # dependencies. This build changed the bundler's factory and export formats.
 HEADER_DIGEST = '64d6697bb2f6ac48b48f4793544fb342b095eb589f079a93901d9f345fa5d297'
+WINDOWS_HEADER_DIGEST = 'be42dbc4ce8d22052ca312c1ce4e96dbf4053bf3c662558fb3233b61caa24bb3'
 CHAT_MENU = '364303.547a896ba2.js'
 ADAPTERS = (renderer_1117_rows, renderer_1117_projects, renderer_1117_messages)
 
@@ -89,13 +90,16 @@ FEATURE_LABELS = {
     'project_catchup': 'Project catch-up',
     'shared_file_indicator': 'Shared-file activity',
     'file_action_search': 'Search by file and project',
+    'request_snooze': 'Snooze individual waiting requests',
+    'file_history': 'File history',
+    'saved_work_sessions': 'Saved work sessions',
 }
 
 # The old layouts are coupled at the original factory/whole-bundle level.
 # Only advertise those hook sets once their original complete patch succeeds.
 def previous_report(header_digest, profile, error=None):
     features = []
-    live = {'activity_sort','group_sort_modes','next_chat_needing_me','project_catchup','shared_file_indicator'}
+    live = {'activity_sort','group_sort_modes','next_chat_needing_me','project_catchup','shared_file_indicator','request_snooze'}
     for key, label in FEATURE_LABELS.items():
         reason = str(error) if error else ('Live group activity requires the 26.1117 renderer adapter.'
                                            if key in live else None)
@@ -116,7 +120,7 @@ class UnsupportedBuild(ValueError):
 
 
 def is_profile_candidate(tree, header_digest):
-    if header_digest == HEADER_DIGEST:
+    if header_digest in (HEADER_DIGEST, WINDOWS_HEADER_DIGEST):
         return True
     entries = tree.get('files', {}).get('webview', {}).get('files', {}).get('assets', {}).get('files', {})
     async_files = entries.get('async', {}).get('files', {})
@@ -140,17 +144,31 @@ def plan(tree, read, source, header_digest):
     texts, checked, ready, features = {}, {}, set(), []
     loader_maps = {}
     paths = {}
+    if header_digest == WINDOWS_HEADER_DIGEST:
+        # The Store release has the same hook bindings as Linux. Its boot files,
+        # platform-specific dependencies and six renderer filenames differ.
+        windows = json.loads((source / 'renderer-1117-windows-inputs.json').read_text(encoding='utf-8'))
+        if windows['header_sha256'] != header_digest:
+            raise ValueError('The Microsoft Store renderer proof does not match the desktop build')
+        proof['origin'] = windows['origin']
+        proof['files'].update(windows['files'])
+        proof['loader_code'].update(windows['loader_code'])
+        proof['requirements']['bridge'] = windows['bridge']
+        paths.update(windows['paths'])
     for reviewed_path in proof['loader_code']:
         prefix = reviewed_path.split('.')[0]
-        if prefix in LOADERS:
+        if prefix in LOADERS and reviewed_path not in paths:
             names = [name for name in assets if name.split('.')[0] == prefix and name.endswith('.js')]
             paths[reviewed_path] = names[0] if len(names) == 1 else None
-    method = 'reviewed desktop build' if header_digest == HEADER_DIGEST else 'reviewed feature inputs'
+    method = 'reviewed desktop build' if header_digest in (HEADER_DIGEST, WINDOWS_HEADER_DIGEST) else 'reviewed feature inputs'
 
     def entry(path):
-        folder, slash, name = path.partition('/')
+        actual = paths.get(path, path)
+        if not actual:
+            return None
+        folder, slash, name = actual.partition('/')
         if not slash:
-            return assets.get(paths.get(path, path))
+            return assets.get(actual)
         if folder == 'async':
             return directory.get(name)
         if folder == 'desktop':
@@ -187,7 +205,7 @@ def plan(tree, read, source, header_digest):
                 elif actual_digest != digest:
                     reason = 'Changed reviewed file ' + path
                 if not reason and path.startswith('async/'):
-                    filename = path.split('/')[-1]
+                    filename = paths.get(path, path).split('/')[-1]
                     chunk_id, suffix, _ = filename.split('.')
                     for loader in proof['routing'].get(path, []):
                         if loader_maps.get(loader, {}).get(chunk_id) != suffix:
@@ -265,6 +283,9 @@ def plan(tree, read, source, header_digest):
     group('project_catchup', ('next_chat_needing_me','reply_navigation'))
     group('shared_file_indicator', ('activity_sort','reply_navigation'))
     group('file_action_search', ('local_history_search',))
+    group('request_snooze', ('next_chat_needing_me',))
+    group('file_history', ('file_action_search',))
+    group('saved_work_sessions', ('reply_navigation',))
     state = 'ready' if len(ready) == len(features) else 'partial' if ready - {'desktop_bridge', 'sidebar_prefs'} else 'unsupported'
     report = {'state':state, 'profile':proof['origin'], 'desktop_header_sha256':header_digest,
               'method':method, 'features':features}

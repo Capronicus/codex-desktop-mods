@@ -33,9 +33,11 @@ MOD_FILES = ('sidebar-colours.py', 'sidebar-colours.js', 'chat-details-main.cjs'
              'chat-details-preload.cjs', 'chat-details.js', 'chat-details-cloud.js',
              'renderer_updates.py', 'renderer-modules.json', 'chat-layout.js', 'sidebar-nesting.js', 'chat-word-animation.js', 'sidebar-views.js',
              'renderer_1117.py', 'renderer_1117_messages.py', 'renderer_1117_projects.py', 'renderer_1117_rows.py',
-             'mod_assets.py', 'renderer-1117-inputs.json', 'local-history-search.cjs', 'chat-history-search.js',
+             'mod_assets.py', 'renderer-1117-inputs.json', 'renderer-1117-windows-inputs.json',
+             'local-history-search.cjs', 'chat-history-search.js',
              'chat-review-tools.cjs', 'chat-review-tools.js', 'renderer_1117_activity.py', 'sidebar-activity.js',
-             'group-chat-tools.js', 'project-insights.cjs', 'project-insights.js')
+             'group-chat-tools.js', 'project-insights.cjs', 'project-insights.js',
+             'saved-work-sessions.cjs', 'saved-work-sessions.js')
 TRANSCRIPT = 'virtualized-turn-list-849fe48ea6b5.js'
 CLOUD_TRANSCRIPT = 'chatgpt-conversation-turn-content-48014b7b6a96.js'
 

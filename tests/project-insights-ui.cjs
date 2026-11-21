@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),path=require('node:path');
-const {chromium}=require('/usr/lib/chatgpt/resources/cua_node/lib/node_modules/playwright-core');
+const {launchBrowser} = require('./browser.cjs');
 (async()=>{
-  const browser=await chromium.launch({channel:'chrome',chromiumSandbox:true});
+  const browser=await launchBrowser();
   try{
     const page=await browser.newPage();page.setDefaultTimeout(5000);
     const a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222',c='33333333-3333-4333-8333-333333333333';
@@ -21,7 +21,8 @@ const {chromium}=require('/usr/lib/chatgpt/resources/cua_node/lib/node_modules/p
         if(input.op==='questionTurns')return [{thread:a,turn:t,text:'Which view?'}];
         const date=new Date(old+3000).toISOString(),r={thread:c,title:'Finished chat',turn:u,date,role:'assistant'};
         if(input.project==='q')return {finished:[],questions:[],files:[],latest:[],skipped:0,cursor:null};
-        if(!input.cursor)return {finished:[{...r,turn:t}],files:[{...r,turn:t,file:'src/view.js',action:'Added'}],questions:[],latest:[{...r,turn:t,closed:true}],skipped:0,cursor:'page-two'};
+        if(!input.cursor)return {finished:[{...r,turn:t}],files:[{...r,turn:t,file:'src/view.js',action:'Added'}],
+          questions:window.recordedQuestions||[],latest:[{...r,turn:t,closed:true},...(window.recordedQuestions||[])],skipped:0,cursor:'page-two'};
         return {finished:[{...r,summary:'Updated the view.'}],files:[{...r,file:'src/view.js',action:'Edited'}],questions:[],latest:[{...r,closed:true}],skipped:0,cursor:null};
       }};
       window.addEventListener('csc-resume',e=>window.lastJump=e.detail);
@@ -35,6 +36,18 @@ const {chromium}=require('/usr/lib/chatgpt/resources/cua_node/lib/node_modules/p
     await page.evaluate(()=>cscProjectReview.open('p','App'));box=page.getByRole('dialog');
     await box.getByText('Updated the view.',{exact:false}).waitFor();assert.equal(await box.getByRole('button',{name:/src\/view\.js/}).count(),1);
     await box.getByRole('button',{name:/Which view/}).click();assert.equal(await page.evaluate(()=>lastJump.turn),t);
+    await page.evaluate(({a,t})=>{
+      window.recordedQuestions=[{thread:a,title:'First chat',turn:t,text:'Which view?',date:new Date().toISOString()}];
+      active.snoozed=[{...active.waiting[0],turn:t}];active.waiting=[];window.dispatchEvent(new Event('csc-group-activity'));
+    },{a,t});
+    await page.evaluate(()=>cscProjectReview.open('p'));
+    await page.getByRole('dialog').getByText('No open questions were found.').waitFor();
+    await page.evaluate(({a,t})=>{
+      active.waiting=['Which theme?','Which accent?'].map((prompt,i)=>({thread:a,turn:t,groupKeys:['project:p'],requestKey:'request-'+i,prompt,since:Date.now()}));
+      window.dispatchEvent(new Event('csc-group-activity'));
+    },{a,t});
+    await page.getByRole('dialog').getByRole('button',{name:/Which accent/}).waitFor();
+    await page.getByRole('dialog').getByRole('button',{name:/Which theme/}).click();
     await page.evaluate(()=>cscProjectReview.open('p'));await page.getByRole('dialog').getByRole('button',{name:/src\/view\.js/}).click();assert.equal(await page.evaluate(()=>lastJump.turn),u);
     assert.equal(await page.evaluate(()=>requests.find(r=>r.op==='catchup').since),old);
     await page.evaluate(({b})=>{document.querySelector('article').dataset.cscActiveThread=b;document.querySelector('footer').dataset.cscChatTools=b;},{b});

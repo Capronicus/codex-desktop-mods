@@ -7,7 +7,7 @@ All three plugins support optional **reported activations**. After a successful 
 
 Unofficial mods for the Windows and Linux ChatGPT desktop apps with Codex. They colour sidebar titles, add timestamps and token counts, and give wide chats more room with a dock for your selected pet.
 
-Windows support targets desktop version `26.1103.32239` (Store package `OpenAI.Codex 26.1103.4239.0`, x64). Tested with Linux desktop builds `26.1027.51404`, `26.1029.61003`, `26.1103.31037`, `26.1103.32239`, `26.1103.60933` and `26.1117.41037` installed at `/usr/lib/chatgpt`. The visual mods install together. For chat history across computers, install **Codex Chat Sync** separately from the same marketplace.
+The Windows patch includes renderer checks for the x64 Microsoft Store package `OpenAI.Codex 26.1117.4957.0` and supports the earlier `26.1103.4239.0` package. Tested with Linux desktop builds `26.1027.51404`, `26.1029.61003`, `26.1103.31037`, `26.1103.32239`, `26.1103.60933` and `26.1117.41037` installed at `/usr/lib/chatgpt`. The visual mods install together. For chat history across computers, install **Codex Chat Sync** separately from the same marketplace.
 
 ## Install from Plugin Explorer
 
@@ -38,10 +38,13 @@ On supported builds, chats in a project or custom section sort with running chat
 ### Working across several chats
 
 - Select **Next chat needing me** or press **Ctrl+Alt+J** to open the oldest pending Codex question or approval. Project and section headings show running and waiting counts. Select a group's waiting count to open its oldest request. Answering or resolving it updates the queue.
+- Open **Saved views → Manage waiting requests…**, pick a duration and choose **Snooze** beside an individual question or approval. Choose 15 minutes, one hour or tomorrow at 9 AM local time. **Wake now** puts a pending request back in the queue early. An answered request drops out, including when you answer in another window.
 - Right-click a project or custom section and choose **Sort chats in this group…**, or open **Saved views → Sort chats in a group…**. Each group can follow the sidebar default, keep the desktop's own order, put running chats first, or put chats waiting for you first. Switching back to the desktop order restores its saved sequence.
 - Open **Project catch-up** above a local project's composer or from **Saved views**. It shows finished chats and recorded file edits since your previous visit, alongside questions that still need a response. Select an entry to reopen the relevant turn. The first visit starts tracking on this desktop.
 - When two running local chats have recorded edits to the same file in the same Git worktree, **Shared files** appears in the sidebar. Select it to see the path and jump to either chat. Separate checkouts of the same repository are tracked independently.
 - In **Ctrl+K**, choose **Files mentioned** to find paths in messages or **Files edited** for successful file changes recorded by Codex. **Current project only** narrows the results to the current local project. Shell commands that change a file without a file-change record do not appear as confirmed edits.
+- Right-click a file path in a local chat and choose **File history across chats…** to see recorded edits to that path in the same worktree, including edits in archived chats. Select an edit to jump to its turn.
+- Open **Saved views → Saved work sessions… → New session**, name the session and select its chats. **Open session** returns to the last active member. The session's sidebar lets you switch to each chat at its saved turn. A chat you have yet to read opens at the chat level.
 
 Open **Saved views → Feature compatibility…** to see which features the running app loaded. After a desktop update you can also ask **Check desktop compatibility**. Independently verified groups can remain available on a partially compatible build. The report explains which native components need an update.
 
@@ -203,6 +206,8 @@ Add `--record tests/fixtures/renderer` to save the supported modules locally. `p
 On Windows, the first launch after an app update shows a small progress window while the patched copy is rebuilt.
 
 ## Tests
+
+The **Windows desktop mods** workflow runs on relevant pull requests, main and release tags (`v*`). You can also run it manually from Actions. It exercises the waiting queue across two browser windows, then launches the patched Microsoft Store app with a disposable profile. A loopback test model supplies a real pending question and a completed chat for the snooze, navigation and project catch-up checks.
 
 Run the history reader and launcher tests from the repository folder. They use synthetic chat history and disposable desktop packages.
 

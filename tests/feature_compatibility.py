@@ -46,7 +46,7 @@ class FeaturePlans(unittest.TestCase):
         self.chunks = folders['async']
         (self.source/'renderer-1117-inputs.json').write_text(json.dumps(
             {'files':files,'requirements':requirements,'origin':'fixture','loader_code':{},'routing':{}}))
-        for name in ('chat-details-main.cjs','local-history-search.cjs','chat-review-tools.cjs','project-insights.cjs','chat-details-preload.cjs'):
+        for name in ('chat-details-main.cjs','local-history-search.cjs','chat-review-tools.cjs','project-insights.cjs','saved-work-sessions.cjs','chat-details-preload.cjs'):
             (self.source/name).write_text('/* '+name+' */')
         for adapter in (activity, rows, messages):
             self.mock.enter_context(patch.object(adapter, 'patch', lambda n, text, source, pets: text+'\n'+n))
@@ -54,10 +54,38 @@ class FeaturePlans(unittest.TestCase):
             self.mock.enter_context(patch.object(projects, name, lambda text, *args: text+'\nproject edit'))
         self.mock.enter_context(patch.object(profile, 'chat_menu', lambda text: text+'\nchat edit'))
 
-    def run_plan(self):
-        report, edited = profile.plan(self.tree, lambda component: component['raw'], self.source, 'another desktop')
+    def run_plan(self, header='another desktop'):
+        report, edited = profile.plan(self.tree, lambda component: component['raw'], self.source, header)
         self.edits = {id(entry): text for entry,text in edited}
         return report['state'], {f['id']:f for f in report['features']}
+
+    def test_store_paths_and_bridge_require_the_reviewed_store_header(self):
+        # A platform-specific chunk shares the Linux module IDs and patch logic.
+        # Only the reviewed header may map its different chunk name and bridge.
+        canonical = 'async/'+rows.SIDEBAR
+        renamed = rows.SIDEBAR.split('.')[0]+'.1111222233.js'
+        target = self.chunks.pop(rows.SIDEBAR)
+        self.chunks[renamed] = target
+        bootstrap = self.tree['files']['.vite']['files']['build']['files']['early-bootstrap.js']
+        bootstrap['raw'] = b'Windows bootstrap'
+        bootstrap['integrity']['hash'] = sha(bootstrap['raw'])
+        paths = {'header_sha256':profile.WINDOWS_HEADER_DIGEST,'origin':'Store fixture',
+                 'bridge':['desktop/early-bootstrap.js','desktop/preload.js'],
+                 'files':{'desktop/early-bootstrap.js':bootstrap['integrity']['hash']},
+                 'paths':{canonical:'async/'+renamed},'loader_code':{}}
+        (self.source/'renderer-1117-windows-inputs.json').write_text(json.dumps(paths))
+        state, features = self.run_plan(profile.WINDOWS_HEADER_DIGEST)
+        self.assertEqual(state,'ready')
+        self.assertIn(id(target),self.edits)
+        for key,dep in [('request_snooze','next_chat_needing_me'),('file_history','file_action_search'),
+                        ('saved_work_sessions','reply_navigation')]:
+            self.assertEqual(features[key]['requires'],[dep])
+        self.assertEqual(self.run_plan('unreviewed Store update')[0],'unsupported')
+        target['raw'] += b' changed binding'
+        target['integrity']['hash'] = sha(target['raw'])
+        state, features = self.run_plan(profile.WINDOWS_HEADER_DIGEST)
+        self.assertEqual(features['request_snooze']['state'],'unsupported')
+        self.assertNotIn(id(target),self.edits)
 
     def test_reviewed_and_changed_targets(self):
         state, features = self.run_plan()

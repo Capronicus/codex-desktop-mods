@@ -8,6 +8,7 @@ function createSidebarColours({preferencesReady, getPreference, setPreference, p
   if (features.local_history_search !== 'unsupported' && typeof installLocalHistorySearch === 'function')
     installLocalHistorySearch();
   if (typeof installChatReviewTools === 'function') installChatReviewTools();
+  if (features.saved_work_sessions !== 'unsupported' && typeof installSavedWorkSessions === 'function') installSavedWorkSessions();
   if (typeof installProjectInsights === 'function') installProjectInsights();
   if (typeof installSidebarViews === 'function') installSidebarViews();
   const prefix = 'codex.sidebar-colours.v1/';
@@ -776,6 +777,35 @@ function installChatActions() {
     box.textContent=text;
     clearTimeout(box.cscTimer);box.cscTimer=setTimeout(()=>box.remove(),7500);
   }
+  function historyPath(event,selected,fileRef) {
+    const link=event.target.closest('a');
+    const href=link?.getAttribute('href') || '';
+    if (/^[a-z][a-z\d+.-]*:/i.test(href) && !/^(?:file:\/\/\/|[a-z]:[\\/])/i.test(href)) return '';
+    const selection=window.getSelection();
+    const localSelection=selection?.anchorNode && event.target.contains(selection.anchorNode);
+    const code=event.target.closest('code');
+    let value=fileRef?.getAttribute('data-file-path') || fileRef?.getAttribute('data-markdown-copy-text') ||
+      href || (localSelection && selected.trim()) || code?.textContent || '';
+    if (!value) {
+      const caret=document.caretPositionFromPoint?.(event.clientX,event.clientY);
+      const node=caret?.offsetNode;
+      if (node?.nodeType!==Node.TEXT_NODE || !event.target.contains(node)) return '';
+      // Limit the lookup to the filename under the pointer in ordinary prose.
+      const text=node.textContent, pos=caret.offset;
+      const left=text.slice(Math.max(0,pos-4096),pos).match(/[^\s"'<>|`()[\]{}]*$/)?.[0] || '';
+      const right=text.slice(pos,pos+4096).match(/^[^\s"'<>|`()[\]{}]*/)?.[0] || '';
+      value=(left+right).replace(/[.,;!?]+$/,'');
+    }
+    if (value.length>4096 || /[\r\n\0]/.test(value)) return '';
+    value=value.trim().replace(/^`([^`]+)`$/,'$1');
+    if (/^file:\/\/\//i.test(value)) {
+      try {value=decodeURIComponent(new URL(value).pathname).replace(/^\/(?=[a-z]:\/)/i,'');} catch {return '';}
+    }
+    if (/^[a-z][a-z\d+.-]*:\/\//i.test(value) || /^[#?]/.test(value)) return '';
+    value=value.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)$/i,'');
+    const filename=/^(?:[^\s"'<>|`{}]*[\\/][^\\/:*?"<>|]+|[\w@+.-]+\.[a-zA-Z][\w-]{0,12}|Dockerfile|Makefile|README|LICENSE)$/;
+    return fileRef || filename.test(value) || (code || link || localSelection) && /[\\/]/.test(value) ? value : '';
+  }
   document.addEventListener('contextmenu', async event=>{
     if(event.shiftKey || !window.electronBridge?.showContextMenu) return;
     const target=event.target.closest?.('[data-turn-key]');
@@ -788,8 +818,9 @@ function installChatActions() {
       event.target.closest('[data-local-conversation-final-assistant],[data-local-chat-detail="assistant"],[data-markdown-text-style="assistant-message"]'));
     const bookmark=wordAnimations?.bookmark(event.target,words);
     const canNote = marker && api.reviewChat && api.featureStates?.next_step_notes !== 'unsupported';
-    if(!reply && !words && !bookmark && !canNote)return;
     const selected=String(window.getSelection()||'');
+    const file=marker && api.fileHistory && api.featureStates?.file_history!=='unsupported' ? historyPath(event,selected,fileRef) : '';
+    if(!reply && !words && !bookmark && !canNote && !file)return;
     const anchor=event.target.closest('a,code');
     let ref=selected.trim() || fileRef?.getAttribute('data-markdown-copy-text') || anchor?.getAttribute('href') || anchor?.textContent || '';
     if(ref.startsWith('file:///')) {
@@ -801,6 +832,7 @@ function installChatActions() {
     event.preventDefault();event.stopPropagation();
     try {
       const items=reply?[{id:'handoff',label:'Hand off this reply…'},{id:'file',label:'Open local copy…'}]:[];
+      if(file)items.push({id:'file-history',label:'File history across chats…'});
       if(canNote)items.push({id:'next-step',label:'Add next-step note…'});
       if(marker?.dataset.cscOriginThread)items.push({id:'outline',label:'Chat outline…'});
       if(bookmark)items.push({id:'bookmark',label:words?'Bookmark selection…':'Bookmark message…'});
@@ -809,6 +841,9 @@ function installChatActions() {
       if(selected)items.push({id:'copy',label:'Copy selection'});
       items.push({id:'select',label:'Select all'});
       const choice=await window.electronBridge.showContextMenu(items);
+      if(choice?.id==='file-history')window.dispatchEvent(new CustomEvent('csc-file-history',{detail:{
+        thread:marker.dataset.cscOriginThread,turn:marker.dataset.cscReplyTurn,path:file
+      }}));
       if(choice?.id==='next-step' && canNote)window.dispatchEvent(new CustomEvent('csc-review',{detail:{
         thread:marker.dataset.cscOriginThread,turn:marker.dataset.cscReplyTurn,view:'notes',
         role:event.target.closest('[data-user-message-bubble]')?'user':'assistant'
