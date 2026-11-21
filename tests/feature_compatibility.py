@@ -1,0 +1,117 @@
+"""Exercise feature guards and atomic composition without distributing desktop sources."""
+from contextlib import ExitStack
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import renderer_1117 as profile
+import renderer_1117_activity as activity
+import renderer_1117_messages as messages
+import renderer_1117_projects as projects
+import renderer_1117_rows as rows
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class FeaturePlans(unittest.TestCase):
+    def setUp(self):
+        self.mock = self.enterContext(ExitStack())
+        self.source = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        folders = {'async': {}, 'desktop': {}, 'asset': {}}
+        files = {}
+        parts = profile.chunk_names() | activity.CHUNKS
+        requirements = {
+            'bridge': ['desktop/early-bootstrap.js','desktop/preload.js'],
+            'store': [], 'react': [], 'loader': [], 'activity_selectors': [],
+            'row_selectors': ['async/42.0000000042.js'], 'cloud_graph': [],
+            'pet_art': ['codex-spritesheet-v2.0.webp'], 'pet_selectors': [], 'timeline': [],
+        }
+        paths = {'async/'+name for name in parts} | set().union(*requirements.values())
+        for name in paths:
+            raw = name.encode()
+            files[name] = sha(raw)
+            folder, leaf = name.split('/',1) if '/' in name else ('asset',name)
+            folders[folder][leaf] = {'raw':raw, 'integrity':{'hash':sha(raw)}}
+        self.tree = {'files':{'package.json':{'raw':b'{"name":"openai-codex-electron","main":".vite/build/early-bootstrap.js"}'},
+                     'webview':{'files':{'assets':{'files':{**folders['asset'],'async':{'files':folders['async']}}}}},
+                     '.vite':{'files':{'build':{'files':folders['desktop']}}}}}
+        self.chunks = folders['async']
+        (self.source/'renderer-1117-inputs.json').write_text(json.dumps(
+            {'files':files,'requirements':requirements,'origin':'fixture','loader_code':{},'routing':{}}))
+        for name in ('chat-details-main.cjs','local-history-search.cjs','chat-review-tools.cjs','project-insights.cjs','chat-details-preload.cjs'):
+            (self.source/name).write_text('/* '+name+' */')
+        for adapter in (activity, rows, messages):
+            self.mock.enter_context(patch.object(adapter, 'patch', lambda n, text, source, pets: text+'\n'+n))
+        for name in ('local_projects','linked_projects','cloud_chat_rows','cloud_menu'):
+            self.mock.enter_context(patch.object(projects, name, lambda text, *args: text+'\nproject edit'))
+        self.mock.enter_context(patch.object(profile, 'chat_menu', lambda text: text+'\nchat edit'))
+
+    def run_plan(self):
+        report, edited = profile.plan(self.tree, lambda component: component['raw'], self.source, 'another desktop')
+        self.edits = {id(entry): text for entry,text in edited}
+        return report['state'], {f['id']:f for f in report['features']}
+
+    def test_reviewed_and_changed_targets(self):
+        state, features = self.run_plan()
+        self.assertEqual(state, 'ready')
+        self.assertTrue(all(f['state']=='ready' for f in features.values()))
+        del self.chunks[messages.LOCAL_TRANSCRIPT]
+        state, features = self.run_plan()
+        self.assertEqual(state, 'partial')
+        self.assertEqual(features['pet_menu']['state'], 'ready')
+        self.assertEqual(features['sidebar_rows']['state'], 'ready')
+        self.assertEqual(features['local_transcript']['state'], 'unsupported')
+        self.assertIn('Missing reviewed file', features['local_transcript']['reason'])
+        self.assertEqual(features['local_history_search']['state'], 'unsupported')
+
+    def test_changed_dependency_blocks_only_dependents(self):
+        entry = self.chunks['42.0000000042.js']
+        entry['raw'] += b' new native interface'
+        entry['integrity']['hash'] = sha(entry['raw'])
+        state, features = self.run_plan()
+        self.assertEqual(state,'partial')
+        self.assertEqual(features['sidebar_rows']['state'],'unsupported')
+        self.assertEqual(features['chat_menu']['state'],'unsupported')
+        self.assertEqual(features['saved_views']['state'],'ready')
+        self.assertEqual(features['pet_dock']['state'],'ready')
+        self.assertNotIn(id(self.chunks[rows.ROW]), self.edits)
+
+    def test_failed_hook_rolls_back_its_group_only(self):
+        self.mock.enter_context(patch.object(projects,'linked_projects',side_effect=ValueError('wrong hook')))
+        state, features = self.run_plan()
+        self.assertEqual(state, 'partial')
+        self.assertEqual(features['project_controls']['state'],'unsupported')
+        self.assertEqual(features['sections']['state'],'unsupported')
+        self.assertEqual(features['cloud_chat_menu']['state'],'ready')
+        # Only the two independent cloud edits survive in the shared sidebar asset.
+        self.assertEqual(self.edits[id(self.chunks[projects.SIDEBAR])].count(b'project edit'),2)
+
+    def test_unrecognised_bridge_is_not_installed(self):
+        self.tree['files']['.vite']['files']['build']['files'].pop('preload.js')
+        state, features = self.run_plan()
+        self.assertEqual(state, 'unsupported')
+        self.assertEqual(self.edits,{})
+        self.assertTrue(all(row['state']=='unsupported' for row in features.values()))
+
+    def test_loader_allows_data_changes_only(self):
+        def loader(revision):
+            return ('p.u=e=>"assets/async/"+e+"."+({42:"'+revision+'"})[e]+".js"').encode()
+        first, mapping = profile.loader_fingerprint('348410.js',loader('0011223344'))
+        second, other = profile.loader_fingerprint('348410.js',loader('6677889900'))
+        self.assertEqual(first,second)
+        self.assertNotEqual(mapping,other)
+        self.assertNotEqual(first,profile.loader_fingerprint('348410.js',b'changed();'+loader('0011223344'))[0])
+        with self.assertRaises(ValueError):
+            profile.loader_fingerprint('348410.js',loader('not-a-hash'))
+
+
+if __name__ == '__main__':
+    unittest.main()

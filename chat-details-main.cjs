@@ -374,6 +374,18 @@
   const actionDir = path.join(home, 'chat-sync');
   const primaryFrame = event => event.senderFrame && event.senderFrame === event.sender.mainFrame &&
     /^app:\/\/-\/(?:index|detached-window)\.html(?:[?#]|$)/.test(event.senderFrame.url);
+  let runningCompatibility;
+  ipcMain.on?.('local-mods:compatibility', event => {
+    if (!primaryFrame(event)) { event.returnValue = null; return; }
+    if (runningCompatibility === undefined) {
+      try {
+        const manifest = path.join(process.resourcesPath, 'codex-mod-build.json');
+        const build = JSON.parse(require('node:fs').readFileSync(manifest, 'utf8'));
+        runningCompatibility = build.compatibility ?? null;
+      } catch { runningCompatibility = null; }
+    }
+    event.returnValue = runningCompatibility;
+  });
   ipcMain.handle('local-sidebar:saved-view-data', async event => {
     if (!primaryFrame(event)) throw Error('Unavailable sidebar.');
     async function snapshot(file) {
@@ -609,11 +621,8 @@
     return parents;
   });
 
-  ipcMain.handle('local-chat-details:read-turns', async (event, id, turns) => {
-    const frame=event.senderFrame;
-    if (!frame || frame!==event.sender.mainFrame || !/^app:\/\/-\/(?:index|detached-window)\.html(?:[?#]|$)/.test(frame.url)
-      || typeof id!=='string' || !idPattern.test(id) || !Array.isArray(turns) || turns.length>128
-      || !turns.every(t=>typeof t==='string' && idPattern.test(t))) return {};
+  async function turnUsage(id, turns) {
+    if (typeof id !== 'string' || !idPattern.test(id)) return {};
     let s=cache.get(id);
     if (!s) {
       s={};cache.set(id,s);
@@ -622,11 +631,18 @@
     if (!s.busy) s.busy=update(s,id).catch(()=>{s.file=null; s.data=null;}).finally(()=>{s.busy=null;});
     await s.busy;
     const result={};
-    for(const key of turns) {
+    for(const key of turns ?? s.data?.turns.keys() ?? []) {
       const t=s.data?.turns.get(key);
       if(t) result[key]={start:t.start,reply:t.reply??t.end,end:t.end,tokens:t.unknownDelta?null:t.tokens,total:t.total,
         ...(t.parts && !t.unknownParts && !t.unknownDelta ? {parts:t.parts} : {})};
     }
     return result;
+  }
+  // The review handler uses the same incremental reader as inline token counters.
+  globalThis[Symbol.for('codex.mods.turnUsage')] = turnUsage;
+  ipcMain.handle('local-chat-details:read-turns', async (event, id, turns) => {
+    if (!primaryFrame(event) || !Array.isArray(turns) || turns.length > 128 ||
+        !turns.every(t => typeof t === 'string' && idPattern.test(t))) return {};
+    return turnUsage(id, turns);
   });
 })();

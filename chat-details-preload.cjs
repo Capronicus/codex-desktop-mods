@@ -2,7 +2,14 @@
   if (!process.isMainFrame || location.protocol !== 'app:' || location.hostname !== '-') return;
   const {contextBridge, ipcRenderer} = require('electron');
   const groups = ipcRenderer.sendSync('local-sidebar:groups');
+  const compatibility = ipcRenderer.sendSync('local-mods:compatibility');
+  const featureStates = Object.fromEntries((compatibility?.features ?? []).map(f => [f.id, f.state]));
   contextBridge.exposeInMainWorld('localChatDetails', {
+    compatibility,
+    featureStates,
+    searchHistory: (query, cursor, options) => ipcRenderer.invoke('local-history:search', query, cursor, options),
+    projectInsights: request => ipcRenderer.invoke('local-project:insights', request),
+    reviewChat: request => ipcRenderer.invoke('local-chat-review:request', request),
     visuals: ipcRenderer.sendSync('local-mod-controls:visuals'),
     subsectionParents: groups.parents,
     sidebarProjectKeys: groups.projectKeys,

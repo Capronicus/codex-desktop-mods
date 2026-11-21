@@ -25,8 +25,7 @@ TOOLS = [
     tool('apply_desktop_mods', 'Apply desktop mods',
          'Apply or update the sidebar and message mods on the user’s cached desktop app.'),
     tool('desktop_mods_compatibility', 'Check desktop compatibility',
-         'List the renderer modules of the installed desktop build that the mods no longer recognise, '
-         'and the first hook that does not fit.', read_only=True),
+         'Check which mod features can run on the installed desktop build and explain unavailable hooks.', read_only=True),
     tool('remove_desktop_mods', 'Remove desktop mods',
          'Disable the patched launcher and remove unused patch files. Keeps profile preferences.',
          destructive=True),

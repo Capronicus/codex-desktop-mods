@@ -13,16 +13,26 @@ const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:pa
   const count=(last,total)=>line('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:last},total_token_usage:{total_tokens:total}}});
   const exact=(id,turn,chat)=>line('token_usage_record',{turn_id:id,turn_token_usage:{total_tokens:turn},thread_token_usage:{total_tokens:chat}});
   await fs.writeFile(file,start(t1)+count(30,30)+count(30,30)+count(70,100)+done(t1)+start(t2)+count(10,110)+exact(t2,60,160)+count(50,160)+done(t2)+start(t3));
-  let handler, decodes=0;
+  let handler, compatibility, decodes=0;
   const code=await fs.readFile(path.join(codeDir,'chat-details-main.cjs'),'utf8');
   const zlib=require('node:zlib');
   function load(key) {
-    if (key==='electron') return {ipcMain:{handle:(key,fn)=>{if(key==='local-chat-details:read-turns') handler=fn;}}};
+    if (key==='electron') return {ipcMain:{
+      handle:(key,fn)=>{if(key==='local-chat-details:read-turns') handler=fn;},
+      on:(key,fn)=>{if(key==='local-mods:compatibility') compatibility=fn;}
+    }};
     if (key==='node:zlib') return {createZstdDecompress(){decodes++; return zlib.createZstdDecompress();}};
     return require(key);
   }
-  new Function('require','process',code)(load,{env:{CODEX_HOME:dir}});
+  new Function('require','process',code)(load,{env:{CODEX_HOME:dir},resourcesPath:dir});
   const frame={url:'app://-/index.html'},event={senderFrame:frame,sender:{mainFrame:frame}};
+  const report={state:'partial',features:[{id:'activity_sort',state:'ready'}]};
+  await fs.writeFile(path.join(dir,'codex-mod-build.json'),JSON.stringify({compatibility:report}));
+  const replies=[];
+  compatibility({...event,set returnValue(value){replies.push(value);}});
+  assert.deepEqual(replies,[report],'synchronous IPC sends exactly one compatibility report');
+  compatibility({...event,senderFrame:{url:'https://example.org'},set returnValue(value){replies.push(value);}});
+  assert.equal(replies.at(-1),null);
   assert.deepEqual(await handler({...event,senderFrame:{url:'https://example.org'}},id,[t1]),{});
   assert.deepEqual(await handler(event,'../../whatever',[t1]),{});
   let data=await handler(event,id,[t1,t2,t3]);

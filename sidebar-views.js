@@ -59,9 +59,40 @@ function installSidebarViews() {
   const panel = document.createElement('details');
   panel.id = 'csc-saved-views';
   const summary = document.createElement('summary');
-  summary.textContent = 'Saved views';
+  const viewsAvailable = api.featureStates?.saved_views !== 'unsupported';
+  summary.textContent = viewsAvailable ? 'Saved views' : 'Sidebar tools';
   const body = document.createElement('div');
-  panel.append(summary, body);
+  const menu = document.createElement('div');
+  panel.append(summary, menu, body);
+  const sidebarTools = document.createElement('div');
+  sidebarTools.id = 'csc-sidebar-tools';
+  if (api.searchHistory && api.featureStates?.local_history_search !== 'unsupported') {
+    const search = control('Search chat history', () =>
+      window.dispatchEvent(new Event('csc-open-history-search')), sidebarTools);
+    search.title = 'Search local messages (Ctrl+K)';
+  }
+  if (api.compatibility) control('Feature compatibility…', () =>
+    showDesktopCompatibility(api.compatibility), menu);
+  if (api.featureStates?.activity_sort === 'ready') {
+    const label = document.createElement('label');
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    const key = 'codex.mods.activity-order.v1';
+    const reflect = () => { check.checked = localStorage.getItem(key) !== 'manual'; };
+    check.onchange = () => {
+      localStorage.setItem(key, check.checked ? 'activity' : 'manual');
+      window.dispatchEvent(new Event('csc-activity-order-changed'));
+    };
+    window.addEventListener('storage', e => { if (!e.key || e.key === key) reflect(); });
+    reflect();
+    label.className = 'csc-activity-order';
+    label.append(check, 'Sort group chats by activity');
+    menu.append(label);
+  }
+  if (typeof installGroupChatTools === 'function') installGroupChatTools(api,sidebarTools,menu);
+  if (api.featureStates?.project_catchup === 'ready') control('Project catch-up…', () =>
+    window.dispatchEvent(new Event('csc-project-catchup')), menu);
+  sidebarTools.append(panel);
   const style = document.createElement('style');
   style.textContent = `
     #csc-saved-views {padding:3px 10px;color:inherit;font:inherit}
@@ -74,6 +105,16 @@ function installSidebarViews() {
     #csc-saved-views ol {list-style:none;margin:4px 0;padding:0;max-height:38vh;overflow:auto}
     #csc-saved-views li button {display:block;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     #csc-saved-views input[type=search] {display:block;width:100%;box-sizing:border-box;margin:4px 0}
+    #csc-saved-views .csc-activity-order {display:flex;align-items:center;gap:6px}
+    #csc-sidebar-tools > button {display:block;width:100%;padding:3px 10px;text-align:start;cursor:pointer;color:inherit;font:inherit}
+    #csc-sidebar-tools > button:is(:hover,:focus-visible) {background:color-mix(in srgb,currentColor 10%,transparent)}
+    #csc-compatibility {width:min(34rem,90vw);max-height:75vh;overflow:auto;border:1px solid GrayText;border-radius:12px;
+      background:Canvas;color:CanvasText;padding:20px;margin:auto;font:14px/1.5 system-ui}
+    #csc-compatibility h2 {font-size:1.2em;font-weight:650}
+    #csc-compatibility dl {margin:12px 0}
+    #csc-compatibility dl > div {display:grid;grid-template-columns:1fr auto;gap:.25em 1em;padding:6px 0;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+    #csc-compatibility small {grid-column:1/-1}
+    #csc-compatibility button {padding:4px 12px;border:1px solid GrayText;border-radius:5px;cursor:pointer}
   `;
   document.head.append(style);
   let data, active = '', request = 0, editing = false, host, queued = false;
@@ -195,6 +236,7 @@ function installSidebarViews() {
     show();
   }
   async function refresh() {
+    if (!viewsAvailable) return;
     const generation = ++request;
     try {
       const next = await api.savedViewData();
@@ -219,7 +261,10 @@ function installSidebarViews() {
   function mount() {
     queued = false;
     host = document.querySelector('[data-app-action-sidebar-scroll]');
-    if (host && panel.parentNode!==host) host.prepend(panel);
+    if (host && sidebarTools.parentNode !== host) {
+      host.prepend(sidebarTools);
+      window.dispatchEvent(new Event('csc-sidebar-tools-mounted'));
+    }
   }
   const observer = new MutationObserver(()=>{
     if ((!host?.isConnected || !panel.isConnected) && !queued) {
@@ -229,4 +274,38 @@ function installSidebarViews() {
   });
   observer.observe(document.documentElement,{childList:true,subtree:true});
   mount();
+}
+
+function showDesktopCompatibility(report) {
+  const previous = document.getElementById('csc-compatibility');
+  if (previous?.open) { previous.focus(); return; }
+  const dialog = document.createElement('dialog');
+  dialog.id = 'csc-compatibility';
+  const title = document.createElement('h2');
+  title.id = 'csc-compatibility-title';
+  title.textContent = 'Feature compatibility';
+  dialog.setAttribute('aria-labelledby', title.id);
+  const list = document.createElement('dl');
+  for (const feature of report.features ?? []) {
+    const row = document.createElement('div');
+    const name = document.createElement('dt');
+    name.textContent = feature.label;
+    const status = document.createElement('dd');
+    status.textContent = feature.state === 'ready' ? 'Ready' : 'Unavailable';
+    row.append(name, status);
+    if (feature.reason && feature.state !== 'ready') {
+      const reason = document.createElement('small');
+      reason.textContent = feature.reason;
+      row.append(reason);
+    }
+    list.append(row);
+  }
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.textContent = 'Close';
+  close.onclick = () => dialog.close();
+  dialog.append(title, list, close);
+  dialog.addEventListener('close', () => dialog.remove(), {once:true});
+  document.body.append(dialog);
+  dialog.showModal();
 }

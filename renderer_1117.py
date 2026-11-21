@@ -1,0 +1,271 @@
+"""Hooks for the reviewed renderer shipped in Linux build 26.1117.41037."""
+import hashlib
+import json
+import re
+
+import renderer_1117_messages
+import renderer_1117_projects
+import renderer_1117_rows
+from renderer_updates import swap
+
+# The stock ASAR header includes the integrity hashes of the renderer and its
+# dependencies. This build changed the bundler's factory and export formats.
+HEADER_DIGEST = '64d6697bb2f6ac48b48f4793544fb342b095eb589f079a93901d9f345fa5d297'
+CHAT_MENU = '364303.547a896ba2.js'
+ADAPTERS = (renderer_1117_rows, renderer_1117_projects, renderer_1117_messages)
+
+
+def chat_menu(text):
+    # The menu component's onArchive callback shadows its factory's require.
+    # Resolve preferences lazily through a function in the factory scope.
+    text = swap(text, 'eQ5p:(function(e,t,n){',
+                'eQ5p:(function(e,t,n){const cscMenu=()=>n("kpIY").sidebarColours();')
+    text = swap(text, 'threadKey:I}){if(p.length<2)return t;',
+                'threadKey:I}){const csc=cscMenu();if(p.length<2)return '
+                '[csc.menuItem("chat",I),...csc.actionItems("chat",I),...t];')
+    return swap(text, '}]}),x=t.find(e=>"archive-thread"===e.id',
+                '}]}).concat(csc.moveItems(p)),x=t.find(e=>"archive-thread"===e.id')
+
+
+def chunk_names():
+    return {CHAT_MENU}.union(*(adapter.CHUNKS for adapter in ADAPTERS))
+
+
+# The reviewed Rspack loaders map numeric chunk IDs to names. Across builds the
+# code must still be byte-identical apart from this data table, its source-map
+# name and the two startup script names in HTML. Verify each used mapping below.
+LOADERS = ('348410', '357055')
+TABLE = re.compile(rb'(\.u=e=>"assets/async/"\+e\+"\."\+\(\{)([^{}]+)(\}\)\[e\]\+"\.js")')
+PAIR = re.compile(rb'(\d+)(?:e(\d))?:"([a-f0-9]{10})"')
+SCRIPT_NAME = re.compile(rb'(?<=/assets/)(348410|357055)\.[a-f0-9]{10}\.js')
+
+
+def loader_fingerprint(path, data):
+    """Digest the original loading code separately from its validated filename map."""
+    if path.startswith('web/'):
+        return hashlib.sha256(SCRIPT_NAME.sub(rb'\1.REVISION.js', data)).hexdigest(), {}
+    tables = list(TABLE.finditer(data))
+    if len(tables) != 1:
+        raise ValueError('Unrecognised desktop chunk loader')
+    table = tables[0]
+    mapping = {}
+    for pair in table[2].split(b','):
+        match = PAIR.fullmatch(pair)
+        if not match:
+            raise ValueError('Unrecognised desktop chunk filename')
+        key = str(int(match[1]) * 10 ** int(match[2] or b'0'))
+        if key in mapping:
+            raise ValueError('Duplicate desktop chunk ID ' + key)
+        mapping[key] = match[3].decode('ascii')
+    code = data[:table.start(2)] + b'REVIEWED_CHUNK_MAP' + data[table.end(2):]
+    code = re.sub(rb'(//# sourceMappingURL=\d+\.)[a-f0-9]{10}(\.js\.map\s*)$', rb'\1REVISION\2', code)
+    return hashlib.sha256(code).hexdigest(), mapping
+
+
+# Each group applies all of its edits to a private copy. Dependent groups only
+# see committed edits, including when several groups touch the same chunk.
+FEATURE_LABELS = {
+    'desktop_bridge': 'Desktop controls and local data bridge',
+    'sidebar_prefs': 'Sidebar preferences',
+    'sidebar_ui': 'Sidebar tool launcher',
+    'saved_views': 'Saved sidebar views',
+    'sidebar_rows': 'Chat colours and activity dates',
+    'chat_menu': 'Local chat menu actions',
+    'project_controls': 'Project colours and menus',
+    'cloud_chat_menu': 'ChatGPT chat colours and menus',
+    'sections': 'Custom section colours and nesting',
+    'pet_dock': 'Wide chat layout and docked pet',
+    'pet_menu': 'Floating pet controls',
+    'local_transcript': 'Local timestamps and token lines',
+    'reply_navigation': 'Reply bookmarks and navigation',
+    'cloud_transcript': 'ChatGPT message timestamps',
+    'local_history_search': 'Local chat history search',
+    'branch_comparison': 'Compare chat branches',
+    'next_step_notes': 'Next-step notes',
+    'token_usage_view': 'Token usage view',
+    'activity_sort': 'Activity sorting',
+    'group_sort_modes': 'Per-project and per-section chat order',
+    'next_chat_needing_me': 'Next chat needing me',
+    'project_catchup': 'Project catch-up',
+    'shared_file_indicator': 'Shared-file activity',
+    'file_action_search': 'Search by file and project',
+}
+
+# The old layouts are coupled at the original factory/whole-bundle level.
+# Only advertise those hook sets once their original complete patch succeeds.
+def previous_report(header_digest, profile, error=None):
+    features = []
+    live = {'activity_sort','group_sort_modes','next_chat_needing_me','project_catchup','shared_file_indicator'}
+    for key, label in FEATURE_LABELS.items():
+        reason = str(error) if error else ('Live group activity requires the 26.1117 renderer adapter.'
+                                           if key in live else None)
+        row = {'id': key, 'label': label, 'state': 'unsupported' if reason else 'ready',
+               'method': profile}
+        if reason:
+            row['reason'] = reason
+        features.append(row)
+    return {'state': 'unsupported' if error else 'partial', 'profile': profile,
+            'desktop_header_sha256': header_digest, 'method': 'validated together', 'features': features}
+
+
+class UnsupportedBuild(ValueError):
+    def __init__(self, report):
+        self.report = report
+        super().__init__('No supported user-facing features for this desktop build. ' +
+                         next((f['reason'] for f in report['features'] if f.get('reason')), ''))
+
+
+def is_profile_candidate(tree, header_digest):
+    if header_digest == HEADER_DIGEST:
+        return True
+    entries = tree.get('files', {}).get('webview', {}).get('files', {}).get('assets', {}).get('files', {})
+    async_files = entries.get('async', {}).get('files', {})
+    # Module IDs and chunk names of the older catalogue are independent.
+    candidates = {name.split('.')[0] for name in chunk_names()}
+    return len(candidates.intersection(name.split('.')[0] for name in async_files)) >= 2
+
+
+def plan(tree, read, source, header_digest):
+    import renderer_1117_activity as activity
+    from mod_assets import asset_text
+
+    proof = json.loads((source / 'renderer-1117-inputs.json').read_text(encoding='utf-8'))
+    assets = tree['files']['webview']['files']['assets']['files']
+    directory = assets['async']['files']
+    desktop = tree['files']['.vite']['files']['build']['files']
+    package = json.loads(read(tree['files']['package.json']))
+    if (package.get('name'), package.get('main')) != ('openai-codex-electron', '.vite/build/early-bootstrap.js'):
+        raise ValueError('Unrecognised desktop entry point')
+    rows, projects, messages = ADAPTERS
+    texts, checked, ready, features = {}, {}, set(), []
+    loader_maps = {}
+    paths = {}
+    for reviewed_path in proof['loader_code']:
+        prefix = reviewed_path.split('.')[0]
+        if prefix in LOADERS:
+            names = [name for name in assets if name.split('.')[0] == prefix and name.endswith('.js')]
+            paths[reviewed_path] = names[0] if len(names) == 1 else None
+    method = 'reviewed desktop build' if header_digest == HEADER_DIGEST else 'reviewed feature inputs'
+
+    def entry(path):
+        folder, slash, name = path.partition('/')
+        if not slash:
+            return assets.get(paths.get(path, path))
+        if folder == 'async':
+            return directory.get(name)
+        if folder == 'desktop':
+            return desktop.get(name)
+        return tree['files']['webview']['files'].get(name)
+
+    def verify(path):
+        if path not in checked:
+            component = entry(path)
+            digest = proof['files'].get(path)
+            if not digest:
+                reason = 'No reviewed fingerprint for ' + path
+            elif not component:
+                reason = 'Missing reviewed file ' + path
+            else:
+                actual = read(component)
+                actual_digest = hashlib.sha256(actual).hexdigest()
+                reason = None
+                if component.get('integrity', {}).get('hash') != actual_digest:
+                    reason = 'Integrity mismatch in ' + path
+                elif path in proof['loader_code']:
+                    try:
+                        measured, mapping = loader_fingerprint(path, actual)
+                    except ValueError:
+                        measured, mapping = None, {}
+                    if measured != proof['loader_code'][path]:
+                        reason = 'Changed renderer startup code in ' + path
+                    elif path.startswith('web/') and any(
+                        match[0].decode('ascii') not in paths.values() for match in SCRIPT_NAME.finditer(actual)
+                    ):
+                        reason = 'Unrecognised startup script in ' + path
+                    elif mapping:
+                        loader_maps[path.split('.')[0]] = mapping
+                elif actual_digest != digest:
+                    reason = 'Changed reviewed file ' + path
+                if not reason and path.startswith('async/'):
+                    filename = path.split('/')[-1]
+                    chunk_id, suffix, _ = filename.split('.')
+                    for loader in proof['routing'].get(path, []):
+                        if loader_maps.get(loader, {}).get(chunk_id) != suffix:
+                            reason = 'Changed renderer routing for ' + path
+                            break
+            checked[path] = reason
+        return checked[path]
+
+    for path in proof['loader_code']:
+        verify(path)
+
+    def adapter(fn, name):
+        return ('async/' + name, lambda text: fn(name, text, source, pet_assets))
+
+    def group(key, dependencies=(), requirements=(), edits=()):
+        missing = [name for name in dependencies if name not in ready]
+        files = sorted(set(path for path, _ in edits).union(
+            *(proof['requirements'][group_name] for group_name in requirements)))
+        problems = []
+        if not missing:
+            problems = [error for path in files if (error := verify(path))]
+        reason = ('Requires ' + ', '.join(FEATURE_LABELS[name] for name in missing)) if missing else None
+        if problems:
+            reason = ', '.join(problems[:3]) + (f' and {len(problems)-3} more' if len(problems) > 3 else '')
+        if not reason:
+            stage = {}
+            try:
+                for path, transform in edits:
+                    old = stage.get(path, texts.get(path))
+                    if old is None:
+                        old = read(entry(path)).decode('utf-8')
+                    new = transform(old)
+                    if old == new:
+                        raise ValueError('No matching edit in ' + path)
+                    stage[path] = new
+            except (ValueError, KeyError) as error:
+                reason = 'Renderer hook mismatch: ' + str(error)
+            else:
+                texts.update(stage)
+                ready.add(key)
+        row = {'id': key, 'label': FEATURE_LABELS[key], 'state': 'unsupported' if reason else 'ready',
+               'method': 'required features' if not files else method, 'requires': list(dependencies),
+               'reviewed_inputs': len(files)}
+        if reason:
+            row['reason'] = reason
+        features.append(row)
+
+    bridge = [('desktop/'+name, lambda text, mod=mod: text+'\n'+asset_text(source, mod))
+              for name, mod in [('early-bootstrap.js','chat-details-main.cjs'),('preload.js','chat-details-preload.cjs')]]
+    group('desktop_bridge', requirements=('bridge',), edits=bridge)
+    pet_assets = {name.split('-spritesheet-')[0]:'/assets/'+name for name in proof['requirements']['pet_art']}
+    group('sidebar_prefs', ('desktop_bridge',), ('loader','store','react'), [adapter(rows.patch, rows.PREFS)])
+    group('sidebar_ui', ('sidebar_prefs',), edits=[adapter(rows.patch, rows.SIDEBAR)])
+    group('sidebar_rows', ('sidebar_prefs',), ('row_selectors',), [adapter(rows.patch, n) for n in (rows.ROW, rows.ENTRIES)])
+    group('saved_views', ('sidebar_ui',))
+    group('chat_menu', ('sidebar_rows',), edits=[('async/'+CHAT_MENU, chat_menu)])
+    group('project_controls', ('sidebar_rows',), edits=[
+        ('async/'+projects.SIDEBAR, projects.local_projects), ('async/'+projects.SIDEBAR, projects.linked_projects)])
+    group('cloud_chat_menu', ('sidebar_rows',), edits=[
+        ('async/'+projects.SIDEBAR, projects.cloud_chat_rows),
+        ('async/'+projects.SIDEBAR, lambda text: projects.cloud_menu(text, 'FljZ:(function(e,t,n){')),
+        ('async/'+projects.CHATGPT_MENU, lambda text: projects.cloud_menu(text, 'FljZ(e,t,n){'))])
+    group('sections', ('project_controls',), edits=[adapter(messages.patch, messages.SECTIONS)])
+    group('pet_dock', ('desktop_bridge',), ('loader','react','pet_selectors','timeline','pet_art'),
+          [adapter(messages.patch, messages.SHELL)])
+    group('pet_menu', ('desktop_bridge',), ('loader',), [adapter(messages.patch, messages.PET_MENU)])
+    group('local_transcript', ('desktop_bridge',), ('loader','react','timeline'), [adapter(messages.patch, messages.LOCAL_TRANSCRIPT)])
+    group('cloud_transcript', ('desktop_bridge',), ('loader','react','cloud_graph'), [adapter(messages.patch, messages.CLOUD_TRANSCRIPT)])
+    group('reply_navigation', ('sidebar_ui', 'local_transcript'))
+    for key in ('local_history_search', 'branch_comparison', 'next_step_notes', 'token_usage_view'):
+        group(key, ('reply_navigation',))
+    group('activity_sort', ('sidebar_ui',), ('row_selectors','activity_selectors'), [adapter(activity.patch, n) for n in sorted(activity.CHUNKS)])
+    group('group_sort_modes', ('activity_sort',))
+    group('next_chat_needing_me', ('activity_sort',))
+    group('project_catchup', ('next_chat_needing_me','reply_navigation'))
+    group('shared_file_indicator', ('activity_sort','reply_navigation'))
+    group('file_action_search', ('local_history_search',))
+    state = 'ready' if len(ready) == len(features) else 'partial' if ready - {'desktop_bridge', 'sidebar_prefs'} else 'unsupported'
+    report = {'state':state, 'profile':proof['origin'], 'desktop_header_sha256':header_digest,
+              'method':method, 'features':features}
+    return report, [(entry(path), text.encode('utf-8')) for path,text in sorted(texts.items())]

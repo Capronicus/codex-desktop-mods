@@ -5,6 +5,8 @@ import json
 import re
 
 
+from mod_assets import asset_text
+
 def replace(source, pattern, replacement, count=1):
     result, hits = re.subn(pattern, replacement, source)
     if hits != count:
@@ -170,7 +172,10 @@ def adapt(role, source, files, pet_assets):
 
 
 def section_colour_action(section):
-    return ('{id:"section-colour",message:{id:"local.sidebarColours.section",defaultMessage:"Section colour…"},'
+    return ('...window.localChatDetails?.featureStates?.group_sort_modes==="ready"?[{id:"section-chat-sort",'
+            'message:{id:"local.sidebarGroups.sort",defaultMessage:"Sort chats in this group…"},selectAfterClose:true,'
+            'onSelect:()=>window.dispatchEvent(new CustomEvent("csc-group-sort",{detail:{key:"section:"+'+section+'.id,label:'+section+'.name}}))}]:[],'
+            '{id:"section-colour",message:{id:"local.sidebarColours.section",defaultMessage:"Section colour…"},'
             'onSelect:()=>window.dispatchEvent(new CustomEvent("csc-open-section-colour",{detail:'+section+'.id}))},'
             '{id:"section-organize",message:{id:"local.sidebarGroups.section",defaultMessage:"Organize section…"},'
             'onSelect:()=>window.localChatDetails?.openModControls({action:"organize",section:'+section+'.id})},')
@@ -254,7 +259,7 @@ def renderer_patches(directory, read, source, pet_assets):
                 if hashlib.sha256(factory).hexdigest() == sha:
                     found.add((info['role'], info['id'] if info['role']=='dependency' else ''))
                     if info['role'] != 'dependency':
-                        code = adapt(info['role'], factory.decode(), lambda s: (source/s).read_text(encoding='utf-8'), pet_assets)
+                        code = adapt(info['role'], factory.decode(), lambda s: asset_text(source, s), pet_assets)
                         edits.append((match.start(),end,code.encode()))
                     break
             else:

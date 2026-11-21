@@ -139,8 +139,9 @@ def runtime(app, version, root):
         # Copy protected package files as ordinary user files without read-only attributes.
         shutil.copytree(app, stage, copy_function=shutil.copyfile, ignore=skip)
         original = app / ASAR
-        patcher.patch_archive(stage / ASAR, archive=original)
-        (stage / "resources/codex-mod-build.json").write_text(json.dumps(patcher.build_info()), encoding="utf-8")
+        report = patcher.patch_archive(stage / ASAR, archive=original)
+        (stage / 'resources/codex-mod-build.json').write_text(
+            json.dumps({**patcher.build_info(), 'compatibility': report}), encoding='utf-8')
         set_integrity(stage / EXE, asar_hash(original), asar_hash(stage / ASAR))
         if key != revision(app, version, tool_version()):
             raise ValueError('Windows updated ChatGPT during installation. Retry the operation.')
@@ -281,7 +282,10 @@ def status():
     else:
         path = data_dir() / 'runtimes' / revision(*pkg, tool_version())
         state = 'ready' if (path / '.complete').is_file() and (path / EXE).is_file() and (path / ASAR).is_file() else 'needs_refresh'
-    return {'desktop_build': pkg and pkg[1], 'menu_launcher': kind, 'patch_state': state}
+    result = {'desktop_build': pkg and pkg[1], 'menu_launcher': kind, 'patch_state': state}
+    if state == 'ready':
+        patcher.add_cached_report(result, path / 'resources/codex-mod-build.json')
+    return result
 
 
 def apply():
@@ -294,7 +298,7 @@ def apply():
         dest = runtime(*pkg, root)
         tools = install_tools(root)
         save_shortcut(root, tools, pkg[0] / EXE)
-        patcher.atomic_write(root / "build-ready.json", json.dumps(patcher.build_info()).encode())
+        patcher.atomic_write(root / 'build-ready.json', (dest / 'resources/codex-mod-build.json').read_bytes())
         prune_unused(root, dest)
     return 'Installed. Fully quit ChatGPT, then open ChatGPT (Desktop Mods) from Start.'
 

@@ -4,6 +4,11 @@ function createSidebarColours({preferencesReady, getPreference, setPreference, p
   if (window.localChatDetails?.visuals?.branchLines !== false) installForkLines();
   installDeliveryStatus();
   installChatActions();
+  const features = window.localChatDetails?.featureStates ?? {};
+  if (features.local_history_search !== 'unsupported' && typeof installLocalHistorySearch === 'function')
+    installLocalHistorySearch();
+  if (typeof installChatReviewTools === 'function') installChatReviewTools();
+  if (typeof installProjectInsights === 'function') installProjectInsights();
   if (typeof installSidebarViews === 'function') installSidebarViews();
   const prefix = 'codex.sidebar-colours.v1/';
   const projectAttr = 'data-app-action-sidebar-project-id';
@@ -525,17 +530,31 @@ function createSidebarColours({preferencesReady, getPreference, setPreference, p
       onSelect:()=>window.localChatDetails.openModControls({action:'move-chats',chats:[...new Set(chats)]})}];
   }
   function actionItems(kind,key,linkedLocalId) {
-    if (!window.localChatDetails?.openModControls || typeof key!=='string') return [];
+    if (typeof key!=='string') return [];
     const project=kind==='project';
+    const groupItems=[];
+    if (project && features.group_sort_modes==='ready') groupItems.push({
+      id:'mod-sort-group',message:{id:'local.sidebarGroups.sort',defaultMessage:'Sort chats in this group…'},selectAfterClose:true,
+      onSelect:()=>window.dispatchEvent(new CustomEvent('csc-group-sort',{detail:{key:'project:'+key}}))
+    });
+    if (project && features.project_catchup==='ready') groupItems.push({
+      id:'mod-catch-up',message:{id:'local.sidebarGroups.catchup',defaultMessage:'Project catch-up…'},selectAfterClose:true,
+      onSelect:()=>window.cscProjectReview?.open(linkedLocalId || key)
+    });
+    if (!window.localChatDetails?.openModControls) return groupItems;
     const keys=window.localChatDetails.sidebarProjectKeys || {};
     const id=project ? (keys[key] ?? keys[linkedLocalId] ?? linkedLocalId ?? key) : key.replace(/^(?:codex:thread:)?local:/,'');
-    if (!/^[0-9a-f-]{36}$/.test(id)) return [];
+    if (!/^[0-9a-f-]{36}$/.test(id)) return groupItems;
     const organize=project?[{
       id:'project-create-subsection',message:{id:'local.sidebarGroups.createSubsection',defaultMessage:'Create subsection…'},
       selectAfterClose:true,onSelect:()=>window.localChatDetails.openModControls({action:'create-subsection',project:id})
     },{id:'project-organize',message:{id:'local.sidebarGroups.project',defaultMessage:'Organize project…'},
       onSelect:()=>window.localChatDetails.openModControls({action:'organize',project:id})}]:[];
-    return [...(project?[]:moveItems([key])),...organize,{id:'chat-sync-'+kind,message:{id:'local.chatActions.'+kind,
+    const compare = !project && window.localChatDetails?.reviewChat && features.branch_comparison !== 'unsupported' ? [{
+      id:'compare-chat-branches',message:{id:'local.review.compare',defaultMessage:'Compare branches…'},
+      selectAfterClose:true,onSelect:()=>window.dispatchEvent(new CustomEvent('csc-review',{detail:{thread:id,view:'compare'}}))
+    }] : [];
+    return [...groupItems,...(project?[]:moveItems([key])),...compare,...organize,{id:'chat-sync-'+kind,message:{id:'local.chatActions.'+kind,
       defaultMessage:project?'Project sharing…':'Chat branches…'},
       onSelect:()=>window.localChatDetails.openModControls(project?{action:'project',project:id}:{action:'family',thread:id})}];
   }
@@ -768,7 +787,8 @@ function installChatActions() {
     const reply=marker && marker.dataset.cscReplyRole!=='user' && (marker.dataset.cscReplyRole!=='turn' || nativeReply ||
       event.target.closest('[data-local-conversation-final-assistant],[data-local-chat-detail="assistant"],[data-markdown-text-style="assistant-message"]'));
     const bookmark=wordAnimations?.bookmark(event.target,words);
-    if(!reply && !words && !bookmark)return;
+    const canNote = marker && api.reviewChat && api.featureStates?.next_step_notes !== 'unsupported';
+    if(!reply && !words && !bookmark && !canNote)return;
     const selected=String(window.getSelection()||'');
     const anchor=event.target.closest('a,code');
     let ref=selected.trim() || fileRef?.getAttribute('data-markdown-copy-text') || anchor?.getAttribute('href') || anchor?.textContent || '';
@@ -781,6 +801,7 @@ function installChatActions() {
     event.preventDefault();event.stopPropagation();
     try {
       const items=reply?[{id:'handoff',label:'Hand off this reply…'},{id:'file',label:'Open local copy…'}]:[];
+      if(canNote)items.push({id:'next-step',label:'Add next-step note…'});
       if(marker?.dataset.cscOriginThread)items.push({id:'outline',label:'Chat outline…'});
       if(bookmark)items.push({id:'bookmark',label:words?'Bookmark selection…':'Bookmark message…'});
       if(words)items.push({id:'animate',label:words.label},{id:'gold',label:'Gold shimmer'},{id:'rainbow',label:'Fabulous rainbow'});
@@ -788,6 +809,10 @@ function installChatActions() {
       if(selected)items.push({id:'copy',label:'Copy selection'});
       items.push({id:'select',label:'Select all'});
       const choice=await window.electronBridge.showContextMenu(items);
+      if(choice?.id==='next-step' && canNote)window.dispatchEvent(new CustomEvent('csc-review',{detail:{
+        thread:marker.dataset.cscOriginThread,turn:marker.dataset.cscReplyTurn,view:'notes',
+        role:event.target.closest('[data-user-message-bubble]')?'user':'assistant'
+      }}));
       if(choice?.id==='outline')await api.openModControls({action:'outline',thread:marker.dataset.cscOriginThread});
       if(choice?.id==='bookmark')await api.openModControls(bookmark);
       if(choice?.id==='animate')words?.apply();
@@ -803,7 +828,9 @@ function installChatActions() {
   async function navigate(command) {
     currentJump=command.id;
     const {thread,turn,item}=command;
-    if(!command.cloud)await api.openChat(thread);
+    const alreadyVisible = [...document.querySelectorAll('[data-csc-active-thread]')].some(
+      pane => pane.clientHeight && pane.dataset.cscActiveThread === thread);
+    if(!command.cloud && !alreadyVisible)await api.openChat(thread);
     if(!turn && !command.anchor)return;
     const until=performance.now()+18000;
     let previousTop=null,railTried=false;
@@ -831,8 +858,13 @@ function installChatActions() {
       const nativeItem=item && rows.map(m=>m.closest('[data-turn-key]')?.querySelector(
         '[data-response-annotation-target="'+CSS.escape(item)+'"]')).find(Boolean);
       const match=item ? rows.find(m=>m.dataset.cscReplyItem===item) : rows.at(-1);
-      const row=(user && rows[0]?.closest('[data-turn-key]')?.querySelector('[data-user-message-bubble]')) ||
-        nativeItem || match?.closest('[data-turn-key]') || (user && rows[0]?.closest('[data-turn-key]'));
+      const turnNode = match?.closest('[data-turn-key]') ?? rows[0]?.closest('[data-turn-key]');
+      const passage = user ? turnNode?.querySelector('[data-user-message-bubble]') :
+        [...turnNode?.querySelectorAll('[data-response-annotation-target]') ?? []].at(-1);
+      const exactText = command.excerpt && [...turnNode?.querySelectorAll(
+        '[data-response-annotation-target],[data-user-message-bubble],[data-markdown-text-style="assistant-message"]'
+      ) ?? []].find(el=>el.textContent.replace(/\s+/g,' ').includes(command.excerpt));
+      const row = nativeItem || exactText || passage || turnNode;
       if(row && !command.anchor){row.scrollIntoView({block:'center',behavior:'instant'});
         row.animate?.([{outline:'2px solid Highlight'},{outline:'2px solid transparent'}],{duration:1600});return;}
       // The native rail can jump directly even if the turn has not mounted.
@@ -847,7 +879,8 @@ function installChatActions() {
         scroller.scrollBy({top:-Math.max(180,scroller.clientHeight*.8),behavior:'instant'});
       }
     }
-    if(currentJump===command.id) notice(command.anchor?'The bookmarked message could not be located in this chat.':'The reply is available under Reply handoffs in Mod Controls.');
+    if(currentJump===command.id) notice(command.anchor?'The bookmarked message could not be located in this chat.':
+      command.source?'The saved turn could not be located in this chat.':'The reply is available under Reply handoffs in Mod Controls.');
   }
   window.addEventListener('csc-resume',event=>{
     const cursor=event.detail;

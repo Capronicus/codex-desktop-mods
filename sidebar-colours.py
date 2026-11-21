@@ -14,9 +14,13 @@ import subprocess
 import sys
 import tempfile
 
+SOURCE = Path(__file__).resolve().parent
+if str(SOURCE) not in sys.path:
+    sys.path.insert(0, str(SOURCE))
+from mod_assets import asset_text
+
 SYSTEM = Path('/usr/lib/chatgpt')
 ARCHIVE = SYSTEM / 'resources/app.asar'
-SOURCE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
 INSTALL = DATA / 'codex-sidebar-colours'
 CACHE = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'codex-sidebar-colours'
@@ -27,7 +31,11 @@ ASSET = 'app-primary-f921a74f3eba.js'
 ORIGINAL_HASH = '43c553113064956188f435bd0ce433aa46dad054aeb8e9919c2495b0482182a0'
 MOD_FILES = ('sidebar-colours.py', 'sidebar-colours.js', 'chat-details-main.cjs',
              'chat-details-preload.cjs', 'chat-details.js', 'chat-details-cloud.js',
-             'renderer_updates.py', 'renderer-modules.json', 'chat-layout.js', 'sidebar-nesting.js', 'chat-word-animation.js', 'sidebar-views.js')
+             'renderer_updates.py', 'renderer-modules.json', 'chat-layout.js', 'sidebar-nesting.js', 'chat-word-animation.js', 'sidebar-views.js',
+             'renderer_1117.py', 'renderer_1117_messages.py', 'renderer_1117_projects.py', 'renderer_1117_rows.py',
+             'mod_assets.py', 'renderer-1117-inputs.json', 'local-history-search.cjs', 'chat-history-search.js',
+             'chat-review-tools.cjs', 'chat-review-tools.js', 'renderer_1117_activity.py', 'sidebar-activity.js',
+             'group-chat-tools.js', 'project-insights.cjs', 'project-insights.js')
 TRANSCRIPT = 'virtualized-turn-list-849fe48ea6b5.js'
 CLOUD_TRANSCRIPT = 'chatgpt-conversation-turn-content-48014b7b6a96.js'
 
@@ -113,7 +121,7 @@ def modify(js):
       const sidebarColours = createSidebarColours({
         preferencesReady, getPreference, setPreference, preferenceKeys, watchPreferencePrefix, readProjectPage
       });"""
-    return '\n'.join([bindings, (SOURCE / 'sidebar-views.js').read_text(encoding='utf-8'), (SOURCE / 'chat-word-animation.js').read_text(encoding='utf-8'), (SOURCE / 'sidebar-colours.js').read_text(encoding='utf-8'), init, js])
+    return '\n'.join([bindings, (SOURCE / 'sidebar-views.js').read_text(encoding='utf-8'), (SOURCE / 'chat-word-animation.js').read_text(encoding='utf-8'), asset_text(SOURCE, 'sidebar-colours.js'), init, js])
 
 
 def legacy_chat_layout(js):
@@ -147,11 +155,13 @@ def digest(data):
 
 
 def patch_archive(destination, archive=None):
+    from renderer_1117 import UnsupportedBuild, is_profile_candidate, plan, previous_report
     with (archive or ARCHIVE).open('rb') as src:
         size, pickle_size, _, json_size = struct.unpack('<IIII', src.read(16))
         if size != 4:
             raise ValueError('Unknown app archive format')
-        tree = json.loads(src.read(json_size))
+        header = src.read(json_size)
+        tree = json.loads(header)
         assets = tree['files']['webview']['files']['assets']['files']
         desktop = tree['files']['.vite']['files']['build']['files']
         data_start = 8 + pickle_size
@@ -191,7 +201,7 @@ def patch_archive(destination, archive=None):
                     js = subst(js, 't[4]!==y||t[5]!==k?(we=e=>(0,$.jsx)(yC,{item:k,index:y,children:e}),t[4]=y',
                                't[496]!==f||t[4]!==y||t[5]!==k?(we=e=>(0,$.jsx)(yC,{item:k,index:y,children:withCloudChatTime(e,k,f)}),t[496]=f,t[4]=y')
                 if extension:
-                    js += '\n' + (SOURCE / extension).read_text(encoding='utf-8')
+                    js += '\n' + asset_text(SOURCE, extension)
                 yield entry, js.encode()
 
         def read(entry):
@@ -218,14 +228,38 @@ def patch_archive(destination, archive=None):
                 data = read(entry)
                 if not all(a in data for a in anchors):
                     raise ValueError('Unrecognised desktop entry point '+name)
-                yield entry, data + b'\n' + (SOURCE/extension).read_bytes()
+                yield entry, data + b'\n' + asset_text(SOURCE, extension).encode('utf-8')
             pet_assets = {match[1]: '/assets/' + name for name in assets
                           if (match := re.fullmatch(r'([a-z-]+)-spritesheet-v\d+\.[0-9a-f]+\.webp', name))}
             if 'codex' not in pet_assets:
                 raise ValueError('Missing built-in pet artwork')
             yield from renderer_patches(assets['async']['files'], read, SOURCE, pet_assets)
 
-        patches = legacy_patches() if ASSET in assets else updated_patches()
+        header_digest = digest(header)
+        if ASSET not in assets and is_profile_candidate(tree, header_digest):
+            report, patches = plan(tree, read, SOURCE, header_digest)
+            # Reused numeric chunk IDs alone do not supersede an earlier
+            # supported renderer. Its original complete validation is definitive.
+            if report['state'] != 'ready':
+                try:
+                    original_patches = list(updated_patches())
+                except (ValueError, KeyError):
+                    pass
+                else:
+                    patches = original_patches
+                    report = previous_report(header_digest, 'reviewed module catalogue')
+        else:
+            profile = 'legacy pinned assets' if ASSET in assets else 'reviewed module catalogue'
+            try:
+                patches = list(legacy_patches() if ASSET in assets else updated_patches())
+                report = previous_report(header_digest, profile)
+            except (ValueError, KeyError) as error:
+                report = previous_report(header_digest, profile, error)
+                patches = []
+        if destination is None:
+            return report
+        if report['state'] == 'unsupported':
+            raise UnsupportedBuild(report)
         for entry, patched in patches:
             block = entry['integrity']['blockSize']
             entry.update(offset=str(end - data_start), size=len(patched))
@@ -244,6 +278,7 @@ def patch_archive(destination, archive=None):
             shutil.copyfileobj(src, dst, 4 * 1024 * 1024)
             for patched in additions:
                 dst.write(patched)
+        return report
 
 
 def qt_arg(arg):
@@ -272,6 +307,18 @@ def build_info():
     return {'version': '0.16.0', 'build': source.hexdigest()[:12]}
 
 
+def add_cached_report(result, manifest):
+    try:
+        report = json.loads(manifest.read_text(encoding='utf-8')).get('compatibility')
+    except (OSError, ValueError, AttributeError):
+        return
+    if isinstance(report, dict):
+        result['compatibility'] = report
+        result['compatibility_source'] = 'cached runtime'
+        if report.get('state') == 'partial':
+            result['patch_state'] = 'partial'
+
+
 def revision_for(before):
     return digest(b''.join((SOURCE / name).read_bytes() for name in MOD_FILES)
                   + repr(before).encode())[:16]
@@ -298,8 +345,8 @@ def runtime_for(before):
         for item in (SYSTEM / 'resources').iterdir():
             if item.name != 'app.asar':
                 (resources / item.name).symlink_to(item)
-        patch_archive(resources / 'app.asar')
-        (resources / 'codex-mod-build.json').write_text(json.dumps(build_info()), encoding='utf-8')
+        report = patch_archive(resources / 'app.asar')
+        (resources / 'codex-mod-build.json').write_text(json.dumps({**build_info(), 'compatibility': report}), encoding='utf-8')
         if before != signature():
             raise ValueError('The desktop package changed while rebuilding the mods. Try again after the update finishes.')
         target = CACHE / ('runtime-' + revision + '-' + Path(tmp).name)
@@ -340,7 +387,7 @@ def prune_runtimes(keep):
 
 def save_runtime(target, before):
     previous = read_state('runtime.json').get('path')
-    atomic_write(INSTALL / 'build-ready.json', json.dumps(build_info()).encode())
+    atomic_write(INSTALL / 'build-ready.json', (target / 'resources/codex-mod-build.json').read_bytes())
     atomic_write(INSTALL / 'runtime.json', json.dumps({'path': str(target), 'system': before}).encode())
     (INSTALL / 'unsupported.json').unlink(missing_ok=True)
     prune_runtimes({target, Path(previous) if isinstance(previous, str) else None})
@@ -394,7 +441,8 @@ def launch_runtime():
     meta = read_state('runtime.json')
     if meta.get('system') == before and isinstance(meta.get('path'), str):
         target = Path(meta['path'])
-        if target.parent == CACHE and valid_runtime(target):
+        if (target.parent == CACHE and target.name.startswith('runtime-' + revision_for(before) + '-')
+                and valid_runtime(target)):
             return target
     revision = revision_for(before)
     previous = read_state('unsupported.json')
@@ -405,7 +453,8 @@ def launch_runtime():
     except (ValueError, LookupError, TypeError, AttributeError, struct.error) as error:
         if signature() == before:
             atomic_write(INSTALL / 'unsupported.json',
-                         json.dumps({'revision': revision, 'reason': str(error)}).encode())
+                         json.dumps({'revision': revision, 'reason': str(error),
+                                     'compatibility': getattr(error, 'report', None)}).encode())
         raise
     save_runtime(target, before)
     return target

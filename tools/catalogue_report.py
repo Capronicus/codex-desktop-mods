@@ -40,7 +40,9 @@ class Archive:
         size, pickle_size, _, json_size = struct.unpack('<IIII', self.stream.read(16))
         if size != 4:
             raise ValueError('Unknown app archive format')
-        self.tree = json.loads(self.stream.read(json_size))
+        header = self.stream.read(json_size)
+        self.header_digest = hashlib.sha256(header).hexdigest()
+        self.tree = json.loads(header)
         self.start = 8 + pickle_size
 
     def read(self, entry):
@@ -222,6 +224,19 @@ def patch_error(path, scratch=None):
     return None
 
 
+def pinned_profile(archive):
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from renderer_1117 import is_profile_candidate
+    if not is_profile_candidate(archive.tree, archive.header_digest):
+        return None
+    # The real planner exercises every eligible hook without writing an ASAR.
+    result = importlib.import_module('sidebar-colours').patch_archive(None, Path(archive.stream.name))
+    return {'layout': 'reviewed-features', 'compatibility': result,
+            'compatible': result['state'] in ('ready','partial')}
+
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('archive', type=Path, help='the desktop build\'s resources/app.asar')
@@ -235,6 +250,20 @@ def main(argv=None):
     archive = Archive(args.archive)
     recorded = {} if args.record else None
     try:
+        pinned = pinned_profile(archive) if args.catalogue == ROOT / 'renderer-modules.json' else None
+        if pinned:
+            result = 'skipped' if args.no_patch else patch_error(args.archive) or 'ok'
+            details = pinned['compatibility']
+            if args.json:
+                print(json.dumps({**pinned, 'patch': result}, indent=2))
+            else:
+                print(f"Desktop feature compatibility: {details['state']} ({details['method']})")
+                for feature in details['features']:
+                    print(f"  {feature['state']:<12} {feature['label']}  {feature.get('reason', '')}")
+                print('Patch on a scratch copy: ' + result)
+            if args.candidates:
+                args.candidates.write_text('{}\n', encoding='utf-8')
+            return int(not pinned['compatible'] or result not in ('ok', 'skipped'))
         report = inspect(archive, catalogue, recorded)
     finally:
         archive.close()

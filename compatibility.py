@@ -33,10 +33,17 @@ def report():
         raise ValueError('The desktop app archive was not found.')
     archive = tool.Archive(path)
     try:
+        pinned = tool.pinned_profile(archive)
+        if pinned:
+            return {'desktop_build': build, **pinned, 'patch': 'ok' if pinned['compatible'] else 'unsupported',
+                    'compatibility_source': 'current desktop probe', 'recorded_failure': recorded}
         # The first supported desktop build is pinned by whole-file hashes instead.
         assets = archive.tree['files']['webview']['files']['assets']['files']
         if 'async' not in assets:
-            return {'desktop_build': build, 'layout': 'pinned', 'recorded_failure': recorded}
+            mod = importlib.import_module('sidebar-colours')
+            details = mod.patch_archive(None, path)
+            return {'desktop_build': build, 'layout': 'pinned', 'compatible': details['state'] != 'unsupported',
+                    'compatibility': details, 'compatibility_source': 'current desktop probe', 'recorded_failure': recorded}
         catalogue = json.loads((ROOT / 'renderer-modules.json').read_text(encoding='utf-8'))
         result = tool.inspect(archive, catalogue)
     finally:
@@ -44,7 +51,12 @@ def report():
     fits = not result['changed'] and not result['missing']
     # With every module recognised, the remaining hooks are checked by the patch itself.
     patch = (tool.patch_error(path, scratch) or 'ok') if fits else 'not run'
-    return {'desktop_build': build, 'layout': 'modules', 'compatible': fits and patch == 'ok',
+    from renderer_1117 import previous_report
+    failed = not fits or patch != 'ok'
+    reason = 'Renderer module catalogue is incomplete.' if not fits else patch
+    details = previous_report(archive.header_digest, 'reviewed module catalogue', reason if failed else None)
+    return {'desktop_build': build, 'layout': 'modules', 'compatible': not failed,
+            'compatibility': details, 'compatibility_source': 'current desktop probe',
             'modules': result['modules'], 'supported': result['supported'],
             'changed': [{k: row[k] for k in ('id', 'role', 'file') if k in row} for row in result['changed']],
             'missing': [{k: row[k] for k in ('id', 'role')} for row in result['missing']],

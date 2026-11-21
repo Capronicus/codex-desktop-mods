@@ -7,7 +7,7 @@ All three plugins support optional **reported activations**. After a successful 
 
 Unofficial mods for the Windows and Linux ChatGPT desktop apps with Codex. They colour sidebar titles, add timestamps and token counts, and give wide chats more room with a dock for your selected pet.
 
-Windows support targets desktop version `26.1103.32239` (Store package `OpenAI.Codex 26.1103.4239.0`, x64). Tested with Linux desktop builds `26.1027.51404`, `26.1029.61003`, `26.1103.31037`, `26.1103.32239` and `26.1103.60933` installed at `/usr/lib/chatgpt`. The visual mods install together. For chat history across computers, install **Codex Chat Sync** separately from the same marketplace.
+Windows support targets desktop version `26.1103.32239` (Store package `OpenAI.Codex 26.1103.4239.0`, x64). Tested with Linux desktop builds `26.1027.51404`, `26.1029.61003`, `26.1103.31037`, `26.1103.32239`, `26.1103.60933` and `26.1117.41037` installed at `/usr/lib/chatgpt`. The visual mods install together. For chat history across computers, install **Codex Chat Sync** separately from the same marketplace.
 
 ## Install from Plugin Explorer
 
@@ -22,6 +22,28 @@ For the command-line marketplace workflow, run:
 codex plugin marketplace add Capronicus/codex-desktop-mods
 codex plugin add codex-desktop-mods@capronicus-desktop-mods
 ```
+
+## Search and review local chats
+
+Open **Search chat history** in the sidebar or press **Ctrl+K**. Type a phrase, filename, or error message to find matching user and assistant messages in current and archived local Codex chats. Each result shows a passage and its chat. Select a result to open the recorded turn. Older messages without a turn identifier open at the chat. Search reads plain and compressed local histories and builds its index on this computer when you first search.
+
+Open a local chat and choose **Chat review** above the composer.
+
+- **Branches** compares the current chat with a recorded parent, child, or sibling. It shows the last shared turn, excerpts of the divergent prompts and replies, and files they mention. You can also right-click a local chat and choose **Compare branches…**.
+- **Next steps** saves a note against a turn. You can also right-click the turn and choose **Add next-step note…**. On reopening the chat, use **Jump** or **Mark done** above the composer. Notes stay on this desktop.
+- **Token usage** ranks turns by their recorded token count. Select **Jump to turn** to inspect one. Input, cached input, output, and reasoning counts appear when available.
+
+On supported builds, chats in a project or custom section sort with running chats first and the most recently updated chats next. Open **Saved views** and clear **Sort group chats by activity** to restore the desktop's previous order.
+
+### Working across several chats
+
+- Select **Next chat needing me** or press **Ctrl+Alt+J** to open the oldest pending Codex question or approval. Project and section headings show running and waiting counts. Select a group's waiting count to open its oldest request. Answering or resolving it updates the queue.
+- Right-click a project or custom section and choose **Sort chats in this group…**, or open **Saved views → Sort chats in a group…**. Each group can follow the sidebar default, keep the desktop's own order, put running chats first, or put chats waiting for you first. Switching back to the desktop order restores its saved sequence.
+- Open **Project catch-up** above a local project's composer or from **Saved views**. It shows finished chats and recorded file edits since your previous visit, alongside questions that still need a response. Select an entry to reopen the relevant turn. The first visit starts tracking on this desktop.
+- When two running local chats have recorded edits to the same file in the same Git worktree, **Shared files** appears in the sidebar. Select it to see the path and jump to either chat. Separate checkouts of the same repository are tracked independently.
+- In **Ctrl+K**, choose **Files mentioned** to find paths in messages or **Files edited** for successful file changes recorded by Codex. **Current project only** narrows the results to the current local project. Shell commands that change a file without a file-change record do not appear as confirmed edits.
+
+Open **Saved views → Feature compatibility…** to see which features the running app loaded. After a desktop update you can also ask **Check desktop compatibility**. Independently verified groups can remain available on a partially compatible build. The report explains which native components need an update.
 
 ## Mod Controls
 

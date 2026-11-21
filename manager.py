@@ -43,13 +43,18 @@ def status():
         if failure.get('revision') == revision and launcher_files_match:
             state = 'incompatible_build'
             result['reason'] = failure.get('reason')
+            if failure.get('compatibility'):
+                result.update(compatibility=failure['compatibility'], compatibility_source='cached failure')
         elif (launcher_files_match and record.get('system') == signature and runtime
               and runtime.parent == mod.CACHE and runtime.name.startswith('runtime-' + revision)
               and mod.valid_runtime(runtime)):
             state = 'ready'
         else:
             state = 'needs_refresh'
-    return dict(result, patch_state=state)
+    result['patch_state'] = state
+    if state == 'ready':
+        mod.add_cached_report(result, runtime / 'resources/codex-mod-build.json')
+    return result
 
 
 def cache_in_use():
@@ -84,7 +89,7 @@ def cache_in_use():
 
 def apply():
     with mod.locked():
-        if status()['patch_state'] == 'ready':
+        if status()['patch_state'] in ('ready','partial'):
             return 'The installed patch matches this plugin and the current desktop build.'
         with contextlib.redirect_stdout(io.StringIO()) as log:
             mod.install()
