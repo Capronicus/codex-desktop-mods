@@ -27,6 +27,8 @@ const {randomUUID}=require('node:crypto'),{DatabaseSync}=require('node:sqlite'),
     await create(b,'Second','p',start(turns[1],1)+write('src/file.js',6));
     await create(c,'Other checkout','q',start(turns[2],1)+write('src/file.js',7));
     await create(d,'Finished','p',start(turns[3],1)+write('src/file.js',8)+write('failed.js',9,false)+done(turns[3],12));
+    // New desktop builds can leave threads.project_id null for folder-owned chats.
+    db.prepare('UPDATE threads SET project_id=NULL WHERE id=?').run(d);
     await create(e,'Restarted','p',start(turns[4],1)+write('src/file.js',8)+done(turns[4],10)+start(turns[5],11));
     await create(f,'Question','p',start(turns[6],1)+rec(3,'response_item',{type:'function_call',name:'request_user_input',call_id:'req',arguments:JSON.stringify({questions:[{question:'Which shade?'}]})}));
     await create(g,'Mention only','p',start(turns[7],1)+rec(2,'event_msg',{type:'user_message',message:'See src/file.js'}));db.close();

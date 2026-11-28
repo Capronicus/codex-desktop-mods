@@ -115,6 +115,9 @@
         const name = project?.name || project?.label || (project?.rootPaths?.[0] && path.basename(project.rootPaths[0]));
         if (typeof name !== 'string') continue;
         for (const id of [key,project.chatGptBacking?.projectId,...(project.rootPaths||[])]) projects.set(id,name);
+        for (const root of project.rootPaths || []) {
+          if (typeof root === 'string' && path.isAbsolute(root)) paths.set(path.resolve(root), key);
+        }
         const alias = state['app-server-project-id-by-legacy-project-id-by-host']?.['local:'+home]?.[key];
         if (alias) {projects.set(alias,name);keys.set(alias,key);}
       }
@@ -125,11 +128,12 @@
         const select = ['id','name','title','cwd','project_id','archived','updated_at_ms','updated_at'].filter(f=>fields.has(f));
         for (const row of db.prepare('SELECT '+select.join(',')+' FROM threads').iterate()) {
           const assigned=state['thread-project-assignments']?.[row.id]?.projectId || row.project_id;
+          const projectId=keys.get(assigned)||assigned||projectAt(paths,row.cwd)||null;
           if (uuid.test(row.id)) result.set(row.id, {
-            projectId:keys.get(assigned)||assigned||projectAt(paths,row.cwd)||null,cwd:row.cwd,
+            projectId,cwd:row.cwd,
             title:String(row.name || row.title || '').slice(0,300),
             project:String(projects.get(state['thread-project-assignments']?.[row.id]?.projectId) ||
-              projects.get(row.project_id) || projects.get(row.cwd) || (row.cwd && path.basename(row.cwd)) || '').slice(0,200),
+              projects.get(projectId) || projects.get(row.cwd) || (row.cwd && path.basename(row.cwd)) || '').slice(0,200),
             archived:!!row.archived, updated:Number(row.updated_at_ms || (row.updated_at||0)*1000)
           });
         }

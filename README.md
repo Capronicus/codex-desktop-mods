@@ -7,7 +7,7 @@ All three plugins support optional **reported activations**. After a successful 
 
 Unofficial mods for the Windows and Linux ChatGPT desktop apps with Codex. They colour sidebar titles, add timestamps and token counts, and give wide chats more room with a dock for your selected pet.
 
-The Windows patch includes renderer checks for the x64 Microsoft Store package `OpenAI.Codex 26.1117.4957.0` and supports the earlier `26.1103.4239.0` package. Tested with Linux desktop builds `26.1027.51404`, `26.1029.61003`, `26.1103.31037`, `26.1103.32239`, `26.1103.60933` and `26.1117.41037` installed at `/usr/lib/chatgpt`. The visual mods install together. For chat history across computers, install **Codex Chat Sync** separately from the same marketplace.
+The Windows patch includes renderer checks for the x64 Microsoft Store package `OpenAI.Codex 26.1117.4957.0` and supports the earlier `26.1103.4239.0` package. Tested with Linux desktop builds `26.1027.51404`, `26.1029.61003`, `26.1103.31037`, `26.1103.32239`, `26.1103.60933` `26.1117.41037` and `26.1120.50957` installed at `/usr/lib/chatgpt`. The visual mods install together. For chat history across computers, install **Codex Chat Sync** separately from the same marketplace.
 
 ## Install from Plugin Explorer
 
@@ -206,6 +206,8 @@ Add `--record tests/fixtures/renderer` to save the supported modules locally. `p
 On Windows, the first launch after an app update shows a small progress window while the patched copy is rebuilt.
 
 ## Tests
+
+`python3 tests/renderer_1120.py` validates every patched component against a locally installed Linux `26.1120.50957` archive, including native module references and generated JavaScript syntax. It skips other desktop builds. `python3 tests/feature_compatibility.py` checks that profile mappings are restricted to reviewed builds and that changed inputs disable their dependent features.
 
 The **Windows desktop mods** workflow runs on relevant pull requests, main and release tags (`v*`). You can also run it manually from Actions. It exercises the waiting queue across two browser windows, then launches the patched Microsoft Store app with a disposable profile. A loopback test model supplies a real pending question and a completed chat for the snooze, navigation and project catch-up checks.
 

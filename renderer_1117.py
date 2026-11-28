@@ -12,6 +12,7 @@ from renderer_updates import swap
 # dependencies. This build changed the bundler's factory and export formats.
 HEADER_DIGEST = '64d6697bb2f6ac48b48f4793544fb342b095eb589f079a93901d9f345fa5d297'
 WINDOWS_HEADER_DIGEST = 'be42dbc4ce8d22052ca312c1ce4e96dbf4053bf3c662558fb3233b61caa24bb3'
+LINUX_1120_HEADER_DIGEST = 'c5d68b9ea6cf91b30a48c90b924ba2beace3d363c4fbd51f92df143ec49eefc5'
 CHAT_MENU = '364303.547a896ba2.js'
 ADAPTERS = (renderer_1117_rows, renderer_1117_projects, renderer_1117_messages)
 
@@ -120,7 +121,7 @@ class UnsupportedBuild(ValueError):
 
 
 def is_profile_candidate(tree, header_digest):
-    if header_digest in (HEADER_DIGEST, WINDOWS_HEADER_DIGEST):
+    if header_digest in (HEADER_DIGEST, WINDOWS_HEADER_DIGEST, LINUX_1120_HEADER_DIGEST):
         return True
     entries = tree.get('files', {}).get('webview', {}).get('files', {}).get('assets', {}).get('files', {})
     async_files = entries.get('async', {}).get('files', {})
@@ -155,12 +156,24 @@ def plan(tree, read, source, header_digest):
         proof['loader_code'].update(windows['loader_code'])
         proof['requirements']['bridge'] = windows['bridge']
         paths.update(windows['paths'])
+    if header_digest == LINUX_1120_HEADER_DIGEST:
+        import renderer_1120_rows as rows
+        import renderer_1120_projects as projects
+        import renderer_1120_messages as messages
+        import renderer_1120_activity as activity
+        linux = json.loads((source / 'renderer-1120-inputs.json').read_text(encoding='utf-8'))
+        if linux['header_sha256'] != header_digest:
+            raise ValueError('The Linux renderer proof does not match the desktop build')
+        proof['origin'] = linux['origin']
+        proof['files'].update(linux['files'])
+        proof['loader_code'].update(linux['loader_code'])
+        paths.update(linux['paths'])
     for reviewed_path in proof['loader_code']:
         prefix = reviewed_path.split('.')[0]
         if prefix in LOADERS and reviewed_path not in paths:
             names = [name for name in assets if name.split('.')[0] == prefix and name.endswith('.js')]
             paths[reviewed_path] = names[0] if len(names) == 1 else None
-    method = 'reviewed desktop build' if header_digest in (HEADER_DIGEST, WINDOWS_HEADER_DIGEST) else 'reviewed feature inputs'
+    method = 'reviewed desktop build' if header_digest in (HEADER_DIGEST, WINDOWS_HEADER_DIGEST, LINUX_1120_HEADER_DIGEST) else 'reviewed feature inputs'
 
     def entry(path):
         actual = paths.get(path, path)

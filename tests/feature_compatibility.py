@@ -87,6 +87,38 @@ class FeaturePlans(unittest.TestCase):
         self.assertEqual(features['request_snooze']['state'],'unsupported')
         self.assertNotIn(id(target),self.edits)
 
+    def test_linux_1120_paths_are_pinned_and_rechecked(self):
+        import renderer_1120_activity as current_activity
+        import renderer_1120_rows as current_rows
+        import renderer_1120_projects as current_projects
+        import renderer_1120_messages as current_messages
+        for adapter in (current_activity, current_rows, current_messages):
+            self.mock.enter_context(patch.object(adapter, 'patch', lambda n, text, source, pets: text+'\n'+n))
+        for name in ('local_projects', 'linked_projects', 'cloud_chat_rows', 'cloud_menu'):
+            self.mock.enter_context(patch.object(current_projects, name, lambda text, *args: text+'\nproject edit'))
+        canonical = 'async/' + rows.SIDEBAR
+        renamed = '163341.82ab1cf1ad.js'
+        target = self.chunks.pop(rows.SIDEBAR)
+        self.chunks[renamed] = target
+        proof = {'header_sha256': profile.LINUX_1120_HEADER_DIGEST, 'origin': 'Linux 1120 fixture',
+                 'files': {}, 'paths': {canonical: 'async/' + renamed}, 'loader_code': {}}
+        location = self.source / 'renderer-1120-inputs.json'
+        location.write_text(json.dumps(proof))
+        self.assertEqual(self.run_plan(profile.LINUX_1120_HEADER_DIGEST)[0], 'ready')
+        self.assertIn(id(target), self.edits)
+        self.assertNotEqual(self.run_plan('unreviewed Linux update')[0], 'ready')
+        self.assertNotIn(id(target), self.edits)
+        target['raw'] += b' changed native binding'
+        target['integrity']['hash'] = sha(target['raw'])
+        state, features = self.run_plan(profile.LINUX_1120_HEADER_DIGEST)
+        self.assertEqual(state, 'partial')
+        self.assertEqual(features['sidebar_ui']['state'], 'unsupported')
+        self.assertNotIn(id(target), self.edits)
+        proof['header_sha256'] = 'a different desktop'
+        location.write_text(json.dumps(proof))
+        with self.assertRaisesRegex(ValueError, 'Linux renderer proof'):
+            self.run_plan(profile.LINUX_1120_HEADER_DIGEST)
+
     def test_reviewed_and_changed_targets(self):
         state, features = self.run_plan()
         self.assertEqual(state, 'ready')
