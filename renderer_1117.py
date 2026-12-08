@@ -13,6 +13,7 @@ from renderer_updates import swap
 HEADER_DIGEST = '64d6697bb2f6ac48b48f4793544fb342b095eb589f079a93901d9f345fa5d297'
 WINDOWS_HEADER_DIGEST = 'be42dbc4ce8d22052ca312c1ce4e96dbf4053bf3c662558fb3233b61caa24bb3'
 LINUX_1120_HEADER_DIGEST = 'c5d68b9ea6cf91b30a48c90b924ba2beace3d363c4fbd51f92df143ec49eefc5'
+LINUX_1201_HEADER_DIGEST = 'e1fc402ce7715808019fce558753059c69552d11b1d76b79d1c81ef942e5528c'
 CHAT_MENU = '364303.547a896ba2.js'
 ADAPTERS = (renderer_1117_rows, renderer_1117_projects, renderer_1117_messages)
 
@@ -121,7 +122,7 @@ class UnsupportedBuild(ValueError):
 
 
 def is_profile_candidate(tree, header_digest):
-    if header_digest in (HEADER_DIGEST, WINDOWS_HEADER_DIGEST, LINUX_1120_HEADER_DIGEST):
+    if header_digest in (HEADER_DIGEST, WINDOWS_HEADER_DIGEST, LINUX_1120_HEADER_DIGEST, LINUX_1201_HEADER_DIGEST):
         return True
     entries = tree.get('files', {}).get('webview', {}).get('files', {}).get('assets', {}).get('files', {})
     async_files = entries.get('async', {}).get('files', {})
@@ -142,6 +143,7 @@ def plan(tree, read, source, header_digest):
     if (package.get('name'), package.get('main')) != ('openai-codex-electron', '.vite/build/early-bootstrap.js'):
         raise ValueError('Unrecognised desktop entry point')
     rows, projects, messages = ADAPTERS
+    chat_menu_chunk = CHAT_MENU
     texts, checked, ready, features = {}, {}, set(), []
     loader_maps = {}
     paths = {}
@@ -168,12 +170,21 @@ def plan(tree, read, source, header_digest):
         proof['files'].update(linux['files'])
         proof['loader_code'].update(linux['loader_code'])
         paths.update(linux['paths'])
+    if header_digest == LINUX_1201_HEADER_DIGEST:
+        import renderer_1201_rows as rows
+        import renderer_1201_projects as projects
+        import renderer_1201_messages as messages
+        import renderer_1201_activity as activity
+        proof = json.loads((source / 'renderer-1201-inputs.json').read_text(encoding='utf-8'))
+        if proof['header_sha256'] != header_digest:
+            raise ValueError('The split-archive Linux renderer proof does not match the desktop build')
+        chat_menu_chunk = '134139.5b191c4331.js'
     for reviewed_path in proof['loader_code']:
         prefix = reviewed_path.split('.')[0]
         if prefix in LOADERS and reviewed_path not in paths:
             names = [name for name in assets if name.split('.')[0] == prefix and name.endswith('.js')]
             paths[reviewed_path] = names[0] if len(names) == 1 else None
-    method = 'reviewed desktop build' if header_digest in (HEADER_DIGEST, WINDOWS_HEADER_DIGEST, LINUX_1120_HEADER_DIGEST) else 'reviewed feature inputs'
+    method = 'reviewed desktop build' if header_digest in (HEADER_DIGEST, WINDOWS_HEADER_DIGEST, LINUX_1120_HEADER_DIGEST, LINUX_1201_HEADER_DIGEST) else 'reviewed feature inputs'
 
     def entry(path):
         actual = paths.get(path, path)
@@ -274,16 +285,21 @@ def plan(tree, read, source, header_digest):
     group('sidebar_ui', ('sidebar_prefs',), edits=[adapter(rows.patch, rows.SIDEBAR)])
     group('sidebar_rows', ('sidebar_prefs',), ('row_selectors',), [adapter(rows.patch, n) for n in (rows.ROW, rows.ENTRIES)])
     group('saved_views', ('sidebar_ui',))
-    group('chat_menu', ('sidebar_rows',), edits=[('async/'+CHAT_MENU, chat_menu)])
+    group('chat_menu', ('sidebar_rows',), edits=[('async/'+chat_menu_chunk, chat_menu)])
     group('project_controls', ('sidebar_rows',), edits=[
         ('async/'+projects.SIDEBAR, projects.local_projects), ('async/'+projects.SIDEBAR, projects.linked_projects)])
-    group('cloud_chat_menu', ('sidebar_rows',), edits=[
-        ('async/'+projects.SIDEBAR, projects.cloud_chat_rows),
-        ('async/'+projects.SIDEBAR, lambda text: projects.cloud_menu(text, 'FljZ:(function(e,t,n){')),
-        ('async/'+projects.CHATGPT_MENU, lambda text: projects.cloud_menu(text, 'FljZ(e,t,n){'))])
+    cloud_edits = [('async/'+projects.SIDEBAR, projects.cloud_chat_rows)]
+    if header_digest == LINUX_1201_HEADER_DIGEST:
+        cloud_edits.append(('async/'+projects.CHATGPT_MENU, projects.cloud_menu))
+    else:
+        cloud_edits.extend([
+            ('async/'+projects.SIDEBAR, lambda text: projects.cloud_menu(text, 'FljZ:(function(e,t,n){')),
+            ('async/'+projects.CHATGPT_MENU, lambda text: projects.cloud_menu(text, 'FljZ(e,t,n){'))])
+    group('cloud_chat_menu', ('sidebar_rows',), edits=cloud_edits)
     group('sections', ('project_controls',), edits=[adapter(messages.patch, messages.SECTIONS)])
     group('pet_dock', ('desktop_bridge',), ('loader','react','pet_selectors','timeline','pet_art'),
-          [adapter(messages.patch, messages.SHELL)])
+          [('async/'+messages.SHELL, lambda text: messages.layout(text, (source / 'chat-layout.js').read_text(encoding='utf-8'), pet_assets))]
+          if header_digest == LINUX_1201_HEADER_DIGEST else [adapter(messages.patch, messages.SHELL)])
     group('pet_menu', ('desktop_bridge',), ('loader',), [adapter(messages.patch, messages.PET_MENU)])
     group('local_transcript', ('desktop_bridge',), ('loader','react','timeline'), [adapter(messages.patch, messages.LOCAL_TRANSCRIPT)])
     group('cloud_transcript', ('desktop_bridge',), ('loader','react','cloud_graph'), [adapter(messages.patch, messages.CLOUD_TRANSCRIPT)])

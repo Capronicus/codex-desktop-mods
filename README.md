@@ -207,6 +207,10 @@ On Windows, the first launch after an app update shows a small progress window w
 
 ## Tests
 
+Linux build `26.1201.41126` splits its app and renderer into `app.asar` and `webview.asar`. The patcher now stages both archives, preserves their separate file offsets and integrity records, and rebuilds when either archive changes. Its pinned profile restores all 27 feature groups on that build, including the renamed sidebar, project, transcript, pet and activity hooks. Older monolithic desktop profiles remain available.
+
+`python3 tests/split_archives.py` checks split and monolithic archives, input preservation, destination symlink protection and renderer update invalidation. `python3 tests/renderer_1201.py` checks the installed 26.1201 renderer's hooks, imported modules and generated syntax. With a staged patched desktop, `xvfb-run -a node tests/linux_renderer.cjs /path/to/ChatGPT` exercises native waiting requests, snoozing, project catch-up, reply navigation and colour persistence in a disposable profile with a loopback model.
+
 `python3 tests/renderer_1120.py` validates every patched component against a locally installed Linux `26.1120.50957` archive, including native module references and generated JavaScript syntax. It skips other desktop builds. `python3 tests/feature_compatibility.py` checks that profile mappings are restricted to reviewed builds and that changed inputs disable their dependent features.
 
 The **Windows desktop mods** workflow runs on relevant pull requests, main and release tags (`v*`). You can also run it manually from Actions. It exercises the waiting queue across two browser windows, then launches the patched Microsoft Store app with a disposable profile. A loopback test model supplies a real pending question and a completed chat for the snooze, navigation and project catch-up checks.

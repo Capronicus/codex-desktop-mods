@@ -29,10 +29,11 @@ STOCK_DESKTOP = Path('/usr/share/applications/chatgpt.desktop')
 MARKER = 'X-Codex-Sidebar-Colours=true'
 ASSET = 'app-primary-f921a74f3eba.js'
 ORIGINAL_HASH = '43c553113064956188f435bd0ce433aa46dad054aeb8e9919c2495b0482182a0'
-MOD_FILES = ('sidebar-colours.py', 'sidebar-colours.js', 'chat-details-main.cjs',
+MOD_FILES = ('sidebar-colours.py', 'asar.py', 'sidebar-colours.js', 'chat-details-main.cjs',
              'chat-details-preload.cjs', 'chat-details.js', 'chat-details-cloud.js',
              'renderer_updates.py', 'renderer-modules.json', 'chat-layout.js', 'sidebar-nesting.js', 'chat-word-animation.js', 'sidebar-views.js',
-             'renderer_1120_rows.py', 'renderer_1120_projects.py', 'renderer_1120_messages.py',
+             'renderer_1201_rows.py', 'renderer_1201_projects.py', 'renderer_1201_messages.py',
+             'renderer_1201_activity.py', 'renderer-1201-inputs.json', 'renderer_1120_rows.py', 'renderer_1120_projects.py', 'renderer_1120_messages.py',
              'renderer_1120_activity.py', 'renderer-1120-inputs.json', 'renderer_1117.py', 'renderer_1117_messages.py', 'renderer_1117_projects.py', 'renderer_1117_rows.py',
              'mod_assets.py', 'renderer-1117-inputs.json', 'renderer-1117-windows-inputs.json',
              'local-history-search.cjs', 'chat-history-search.js',
@@ -150,6 +151,10 @@ def signature():
     for source in (ARCHIVE, SYSTEM / 'ChatGPT', SYSTEM / 'resources/linux-package-metadata.json'):
         info = source.stat()
         values.append([info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns])
+    webview = ARCHIVE.with_name('webview.asar')
+    if webview.exists():
+        info = webview.stat()
+        values.append([info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns])
     return values
 
 
@@ -159,17 +164,12 @@ def digest(data):
 
 def patch_archive(destination, archive=None):
     from renderer_1117 import UnsupportedBuild, is_profile_candidate, plan, previous_report
-    with (archive or ARCHIVE).open('rb') as src:
-        size, pickle_size, _, json_size = struct.unpack('<IIII', src.read(16))
-        if size != 4:
-            raise ValueError('Unknown app archive format')
-        header = src.read(json_size)
-        tree = json.loads(header)
+    from asar import Archive
+    with Archive(archive or ARCHIVE) as app:
+        tree = app.tree
         assets = tree['files']['webview']['files']['assets']['files']
         desktop = tree['files']['.vite']['files']['build']['files']
-        data_start = 8 + pickle_size
-        end = src.seek(0, os.SEEK_END)
-        additions = []
+        read = app.read
         legacy = [
             (ASSET, assets, ORIGINAL_HASH, None),
             ('app-runtime-5d97b89a192d.js', assets, 'f0ffe0fab823edda8f832b1e56118119a01b5d1cfb269ef27f87837fdbf2849f', None),
@@ -188,8 +188,7 @@ def patch_archive(destination, archive=None):
                         yield entry, patched
             for name, directory, expected, extension in legacy:
                 entry = directory[name]
-                src.seek(data_start + int(entry['offset']))
-                original = src.read(entry['size'])
+                original = read(entry)
                 if digest(original) != expected:
                     raise ValueError(f'Incompatible desktop asset: {name}')
                 js = original.decode()
@@ -206,15 +205,6 @@ def patch_archive(destination, archive=None):
                 if extension:
                     js += '\n' + asset_text(SOURCE, extension)
                 yield entry, js.encode()
-
-        def read(entry):
-            if entry.get('unpacked') or 'offset' not in entry:
-                raise ValueError('Expected a packed app component')
-            src.seek(data_start + int(entry['offset']))
-            data = src.read(entry['size'])
-            if len(data) != entry['size']:
-                raise ValueError('Incomplete desktop archive')
-            return data
 
         def updated_patches():
             from renderer_updates import renderer_patches
@@ -238,7 +228,7 @@ def patch_archive(destination, archive=None):
                 raise ValueError('Missing built-in pet artwork')
             yield from renderer_patches(assets['async']['files'], read, SOURCE, pet_assets)
 
-        header_digest = digest(header)
+        header_digest = app.header_digest
         if ASSET not in assets and is_profile_candidate(tree, header_digest):
             report, patches = plan(tree, read, SOURCE, header_digest)
             # Reused numeric chunk IDs alone do not supersede an earlier
@@ -263,24 +253,7 @@ def patch_archive(destination, archive=None):
             return report
         if report['state'] == 'unsupported':
             raise UnsupportedBuild(report)
-        for entry, patched in patches:
-            block = entry['integrity']['blockSize']
-            entry.update(offset=str(end - data_start), size=len(patched))
-            entry['integrity'].update(hash=digest(patched), blocks=[
-                digest(patched[i:i+block]) for i in range(0, len(patched), block)
-            ])
-            additions.append(patched)
-            end += len(patched)
-        encoded = json.dumps(tree, ensure_ascii=False, separators=(',', ':')).encode()
-        payload = (4 + len(encoded) + 3) & ~3
-        with destination.open('wb') as dst:
-            dst.write(struct.pack('<IIII', 4, payload + 4, payload, len(encoded)))
-            dst.write(encoded)
-            dst.write(bytes(payload - 4 - len(encoded)))
-            src.seek(data_start)
-            shutil.copyfileobj(src, dst, 4 * 1024 * 1024)
-            for patched in additions:
-                dst.write(patched)
+        app.write(destination, patches)
         return report
 
 
@@ -298,7 +271,10 @@ def desktop_text():
 
 def valid_runtime(target):
     return ((target / 'ChatGPT').is_file() and os.access(target / 'ChatGPT', os.X_OK)
-            and (target / 'resources/app.asar').is_file())
+            and (target / 'resources/app.asar').is_file()
+            and (not ARCHIVE.with_name('webview.asar').exists()
+                 or ((target / 'resources/webview.asar').is_file()
+                     and not (target / 'resources/webview.asar').is_symlink())))
 
 
 def build_info():
@@ -307,7 +283,7 @@ def build_info():
     for name in MOD_FILES:
         source.update(name.encode() + b'\0')
         source.update((SOURCE / name).read_bytes().replace(b'\r\n', b'\n'))
-    return {'version': '0.16.0', 'build': source.hexdigest()[:12]}
+    return {'version': '0.16.1', 'build': source.hexdigest()[:12]}
 
 
 def add_cached_report(result, manifest):
@@ -346,7 +322,7 @@ def runtime_for(before):
             elif item.name != 'resources':
                 dest.symlink_to(item)
         for item in (SYSTEM / 'resources').iterdir():
-            if item.name != 'app.asar':
+            if item.name not in ('app.asar', 'webview.asar'):
                 (resources / item.name).symlink_to(item)
         report = patch_archive(resources / 'app.asar')
         (resources / 'codex-mod-build.json').write_text(json.dumps({**build_info(), 'compatibility': report}), encoding='utf-8')

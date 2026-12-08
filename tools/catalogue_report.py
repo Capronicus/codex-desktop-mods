@@ -21,7 +21,6 @@ import importlib
 import json
 from pathlib import Path
 import re
-import struct
 import sys
 import tempfile
 
@@ -34,28 +33,8 @@ WORD = re.compile(rb'[\w$]+')
 SPACE = b' \t\r\n'
 
 
-class Archive:
-    def __init__(self, path):
-        self.stream = open(path, 'rb')
-        size, pickle_size, _, json_size = struct.unpack('<IIII', self.stream.read(16))
-        if size != 4:
-            raise ValueError('Unknown app archive format')
-        header = self.stream.read(json_size)
-        self.header_digest = hashlib.sha256(header).hexdigest()
-        self.tree = json.loads(header)
-        self.start = 8 + pickle_size
-
-    def read(self, entry):
-        if entry.get('unpacked') or 'offset' not in entry:
-            raise ValueError('Expected a packed app component')
-        self.stream.seek(self.start + int(entry['offset']))
-        data = self.stream.read(entry['size'])
-        if len(data) != entry['size']:
-            raise ValueError('Incomplete desktop archive')
-        return data
-
-    def close(self):
-        self.stream.close()
+sys.path.insert(0, str(ROOT))
+from asar import Archive
 
 
 def factory_end(data, brace):
