@@ -44,6 +44,7 @@ function createSidebarActivity(react,hooks,scope,native) {
     window.dispatchEvent(new Event('csc-activity-order-changed'));return true;
   }
   const keyOf=(item,kind)=>{
+    if(kind==='projectTasks')return codex+item.task.key;
     if(kind==='tasks')return codex+item.key;
     if(item.key)return item.key;
     if(item.kind==='local')return codex+item.threadKey;

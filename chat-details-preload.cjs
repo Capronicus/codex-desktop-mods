@@ -4,6 +4,9 @@
   const groups = ipcRenderer.sendSync('local-sidebar:groups');
   const compatibility = ipcRenderer.sendSync('local-mods:compatibility');
   const featureStates = Object.fromEntries((compatibility?.features ?? []).map(f => [f.id, f.state]));
+  // Older builds handle links through IPC. Newer builds supply the desktop
+  // window service from the renderer. Keep link construction in this bridge.
+  let openLink = url => ipcRenderer.invoke('codex_desktop:message-from-view', {type:'open-in-browser',url});
   contextBridge.exposeInMainWorld('localChatDetails', {
     compatibility,
     featureStates,
@@ -16,15 +19,12 @@
     subsectionParents: groups.parents,
     sidebarProjectKeys: groups.projectKeys,
     effectsAccount: groups.effectsAccount,
+    onOpenLink: handler => { openLink = handler; },
     openModControls: async context => {
       if (context) await ipcRenderer.invoke('local-chat-actions:context', context);
-      return ipcRenderer.invoke('codex_desktop:message-from-view', {
-      type: 'open-in-browser',
-      url: 'codex://mcp-app/chat-sync@capronicus-desktop-mods/open_mod_controls',
-      });
+      return openLink('codex://mcp-app/chat-sync@capronicus-desktop-mods/open_mod_controls');
     },
-    openChat: id => /^[a-f0-9-]{36}$/.test(id) && ipcRenderer.invoke('codex_desktop:message-from-view',
-      {type:'open-in-browser',url:'codex://threads/'+id}),
+    openChat: id => /^[a-f0-9-]{36}$/.test(id) && openLink('codex://threads/'+id),
     listenActions: listener => {
       ipcRenderer.on('local-chat-actions:command', (_, command) => listener(command));
       const attach = () => ipcRenderer.send('local-chat-actions:listen');

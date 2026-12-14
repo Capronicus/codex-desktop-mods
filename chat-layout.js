@@ -141,11 +141,11 @@ function CscChatLayout({react}) {
 }
 
 async function cscPetContextMenu(event) {
-  const bridge = window.electronBridge;
-  if (!bridge?.showContextMenu || !window.localChatDetails?.openModControls) return;
+  const menu = window.showNativeContextMenu ?? window.electronBridge?.showContextMenu;
+  if (!menu || !window.localChatDetails?.openModControls) return;
   event.preventDefault();
   event.stopPropagation();
-  const selection = await bridge.showContextMenu([{id: 'mod-controls', label: 'Mod Controls'}, {id:'handoffs',label:'Reply handoffs'},{id:'bookmarks',label:'Bookmarks'}]);
+  const selection = await menu([{id: 'mod-controls', label: 'Mod Controls'}, {id:'handoffs',label:'Reply handoffs'},{id:'bookmarks',label:'Bookmarks'}]);
   if (selection?.id === 'bookmarks') await window.localChatDetails.openModControls({action:'bookmarks'});
   if (selection?.id === 'handoffs') await window.localChatDetails.openModControls({action:'inbox'});
   if (selection?.id === 'mod-controls') await window.localChatDetails.openModControls();

@@ -807,7 +807,8 @@ function installChatActions() {
     return fileRef || filename.test(value) || (code || link || localSelection) && /[\\/]/.test(value) ? value : '';
   }
   document.addEventListener('contextmenu', async event=>{
-    if(event.shiftKey || !window.electronBridge?.showContextMenu) return;
+    const menu = window.showNativeContextMenu ?? window.electronBridge?.showContextMenu;
+    if(event.shiftKey || !menu) return;
     const target=event.target.closest?.('[data-turn-key]');
     const marker=target?.querySelector(markerSelector);
     const fileRef=event.target.closest?.('[data-file-reference]');
@@ -840,7 +841,7 @@ function installChatActions() {
       if(words||bookmark)items.push({id:'phrase-rules',label:'Text effect rules…'});
       if(selected)items.push({id:'copy',label:'Copy selection'});
       items.push({id:'select',label:'Select all'});
-      const choice=await window.electronBridge.showContextMenu(items);
+      const choice=await menu(items);
       if(choice?.id==='file-history')window.dispatchEvent(new CustomEvent('csc-file-history',{detail:{
         thread:marker.dataset.cscOriginThread,turn:marker.dataset.cscReplyTurn,path:file
       }}));

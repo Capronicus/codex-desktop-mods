@@ -21,6 +21,10 @@ const ids=arr=>Array.from(arr,r=>r.key);
 const rows=(group='project:p')=>render('project',()=>activity.useRows(local,'tasks',group));
 states.set(a,'active');states.set('g1','active');
 assert.deepEqual(ids(rows()),[a,c,d,b]);assert.deepEqual(ids(local),[b,c,d,a]);
+const wrapped=local.map(task=>({task}));
+const projectRows=render('wrapped',()=>activity.useRows(wrapped,'projectTasks','project:p'));
+assert.deepEqual(ids(projectRows.map(row=>row.task)),[a,c,d,b]);
+assert.deepEqual(ids(wrapped.map(row=>row.task)),[b,c,d,a]);
 states.set(a,'idle');states.set(b,'active');assert.deepEqual(ids(rows()),[b,c,d,a]);
 const project='chatgpt:project:p',page='space:a:b:c',section={id:'s',name:'Review',itemKeys:[prefix+c,project,g,page,prefix+a,prefix+b]};
 const view={entries:[...local.map(r=>({kind:'conversation',key:prefix+r.key})),{kind:'conversation',key:g,recencyAt:10}],chatOrderInput:{tasks:[]},

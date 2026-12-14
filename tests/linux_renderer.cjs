@@ -55,7 +55,39 @@ async function main() {
     assert.equal(report.state,'ready');
     assert.equal(report.features.filter(f=>f.state==='ready').length,27);
     await require('./store-workflow.cjs').verifyWorkflow(endpoint,'Linux QA');
+    // Check that the normal chat menu and the reply menu both reach the mod.
+    await page.locator('[data-csc-chat-key]').first().click({button:'right'});
+    await page.getByRole('menuitem',{name:/^Chat colour/}).waitFor();
+    await page.keyboard.press('Escape');
+    if(report.profile==='Linux desktop 26.1209.41427') {
+      const actions=await page.evaluate(()=>{
+        const original=window.showNativeContextMenu;
+        if(typeof original!=='function')return [];
+        let ids=[];
+        try {
+          window.showNativeContextMenu=async items=>{ids=items.map(item=>item.id);return null;};
+          document.querySelector('[data-local-chat-detail="assistant"]').dispatchEvent(
+            new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+          return ids;
+        } finally {window.showNativeContextMenu=original;}
+      });
+      assert.ok(actions.includes('next-step') && actions.includes('outline'),'Native reply menu actions');
+      console.log('PASS native reply actions.');
+    }
     await require('./renderer-colours.cjs').verifyColours(endpoint,'Linux QA');
+    // Open the additional renderer last so the colour test reconnects to the main window.
+    if(report.profile==='Linux desktop 26.1209.41427') {
+      // A reload can leave a new chat open. The dock needs a visible timeline.
+      await page.locator('[data-csc-chat-key]').first().click();
+      await page.locator('[data-turn-key]').first().waitFor();
+      await page.setViewportSize({width:1860,height:1010});
+      await page.locator('[data-csc-wide-chat]').first().waitFor();
+      const pet=page.locator('.csc-chat-pet');
+      await pet.waitFor();
+      await Promise.all([context.waitForEvent('page',{timeout:10000}),pet.click()]);
+      await pet.waitFor({state:'hidden'});
+      console.log('PASS wide chat and floating pet window.');
+    }
     // React error boundaries can swallow an exception without a pageerror event.
     const logs=fs.readFileSync(path.join(root,'startup.log'),'utf8');
     assert.equal(/errorMessage="(?:[^"\n]*csc|[^"\n]*(?:is not a function|is not defined))/.test(logs),false,

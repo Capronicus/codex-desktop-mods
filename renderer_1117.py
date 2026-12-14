@@ -14,6 +14,9 @@ HEADER_DIGEST = '64d6697bb2f6ac48b48f4793544fb342b095eb589f079a93901d9f345fa5d29
 WINDOWS_HEADER_DIGEST = 'be42dbc4ce8d22052ca312c1ce4e96dbf4053bf3c662558fb3233b61caa24bb3'
 LINUX_1120_HEADER_DIGEST = 'c5d68b9ea6cf91b30a48c90b924ba2beace3d363c4fbd51f92df143ec49eefc5'
 LINUX_1201_HEADER_DIGEST = 'e1fc402ce7715808019fce558753059c69552d11b1d76b79d1c81ef942e5528c'
+LINUX_1209_HEADER_DIGEST = '487da2a9b69e48aa21e5e6d301bb27192678f7c1e0b75484ae5d231d063e5c58'
+SPLIT_BUILDS = (LINUX_1201_HEADER_DIGEST, LINUX_1209_HEADER_DIGEST)
+REVIEWED_BUILDS = (HEADER_DIGEST, WINDOWS_HEADER_DIGEST, LINUX_1120_HEADER_DIGEST, *SPLIT_BUILDS)
 CHAT_MENU = '364303.547a896ba2.js'
 ADAPTERS = (renderer_1117_rows, renderer_1117_projects, renderer_1117_messages)
 
@@ -122,7 +125,7 @@ class UnsupportedBuild(ValueError):
 
 
 def is_profile_candidate(tree, header_digest):
-    if header_digest in (HEADER_DIGEST, WINDOWS_HEADER_DIGEST, LINUX_1120_HEADER_DIGEST, LINUX_1201_HEADER_DIGEST):
+    if header_digest in REVIEWED_BUILDS:
         return True
     entries = tree.get('files', {}).get('webview', {}).get('files', {}).get('assets', {}).get('files', {})
     async_files = entries.get('async', {}).get('files', {})
@@ -143,7 +146,7 @@ def plan(tree, read, source, header_digest):
     if (package.get('name'), package.get('main')) != ('openai-codex-electron', '.vite/build/early-bootstrap.js'):
         raise ValueError('Unrecognised desktop entry point')
     rows, projects, messages = ADAPTERS
-    chat_menu_chunk = CHAT_MENU
+    chat_menu_chunk, menu_transform = CHAT_MENU, chat_menu
     texts, checked, ready, features = {}, {}, set(), []
     loader_maps = {}
     paths = {}
@@ -175,16 +178,28 @@ def plan(tree, read, source, header_digest):
         import renderer_1201_projects as projects
         import renderer_1201_messages as messages
         import renderer_1201_activity as activity
-        proof = json.loads((source / 'renderer-1201-inputs.json').read_text(encoding='utf-8'))
+        chat_menu_chunk = '134139.5b191c4331.js'
+        inputs = 'renderer-1201-inputs.json'
+    if header_digest == LINUX_1209_HEADER_DIGEST:
+        import renderer_1209_rows as rows
+        import renderer_1209_projects as projects
+        import renderer_1209_messages as messages
+        import renderer_1209_activity as activity
+        chat_menu_chunk, menu_transform = rows.ROW, rows.chat_menu
+        inputs = 'renderer-1209-inputs.json'
+    if header_digest in SPLIT_BUILDS:
+        proof = json.loads((source / inputs).read_text(encoding='utf-8'))
         if proof['header_sha256'] != header_digest:
             raise ValueError('The split-archive Linux renderer proof does not match the desktop build')
-        chat_menu_chunk = '134139.5b191c4331.js'
+    row_chunks = [rows.ROW, rows.ENTRIES]
+    if header_digest == LINUX_1209_HEADER_DIGEST:
+        row_chunks.append(rows.SECOND_ROW)
     for reviewed_path in proof['loader_code']:
         prefix = reviewed_path.split('.')[0]
         if prefix in LOADERS and reviewed_path not in paths:
             names = [name for name in assets if name.split('.')[0] == prefix and name.endswith('.js')]
             paths[reviewed_path] = names[0] if len(names) == 1 else None
-    method = 'reviewed desktop build' if header_digest in (HEADER_DIGEST, WINDOWS_HEADER_DIGEST, LINUX_1120_HEADER_DIGEST, LINUX_1201_HEADER_DIGEST) else 'reviewed feature inputs'
+    method = 'reviewed desktop build' if header_digest in REVIEWED_BUILDS else 'reviewed feature inputs'
 
     def entry(path):
         actual = paths.get(path, path)
@@ -279,17 +294,19 @@ def plan(tree, read, source, header_digest):
 
     bridge = [('desktop/'+name, lambda text, mod=mod: text+'\n'+asset_text(source, mod))
               for name, mod in [('early-bootstrap.js','chat-details-main.cjs'),('preload.js','chat-details-preload.cjs')]]
+    if header_digest == LINUX_1209_HEADER_DIGEST:
+        bridge.append(('async/' + activity.METRICS, messages.connect_links))
     group('desktop_bridge', requirements=('bridge',), edits=bridge)
     pet_assets = {name.split('-spritesheet-')[0]:'/assets/'+name for name in proof['requirements']['pet_art']}
     group('sidebar_prefs', ('desktop_bridge',), ('loader','store','react'), [adapter(rows.patch, rows.PREFS)])
     group('sidebar_ui', ('sidebar_prefs',), edits=[adapter(rows.patch, rows.SIDEBAR)])
-    group('sidebar_rows', ('sidebar_prefs',), ('row_selectors',), [adapter(rows.patch, n) for n in (rows.ROW, rows.ENTRIES)])
+    group('sidebar_rows', ('sidebar_prefs',), ('row_selectors',), [adapter(rows.patch, n) for n in row_chunks])
     group('saved_views', ('sidebar_ui',))
-    group('chat_menu', ('sidebar_rows',), edits=[('async/'+chat_menu_chunk, chat_menu)])
+    group('chat_menu', ('sidebar_rows',), edits=[('async/'+chat_menu_chunk, menu_transform)])
     group('project_controls', ('sidebar_rows',), edits=[
         ('async/'+projects.SIDEBAR, projects.local_projects), ('async/'+projects.SIDEBAR, projects.linked_projects)])
     cloud_edits = [('async/'+projects.SIDEBAR, projects.cloud_chat_rows)]
-    if header_digest == LINUX_1201_HEADER_DIGEST:
+    if header_digest in SPLIT_BUILDS:
         cloud_edits.append(('async/'+projects.CHATGPT_MENU, projects.cloud_menu))
     else:
         cloud_edits.extend([
@@ -299,7 +316,7 @@ def plan(tree, read, source, header_digest):
     group('sections', ('project_controls',), edits=[adapter(messages.patch, messages.SECTIONS)])
     group('pet_dock', ('desktop_bridge',), ('loader','react','pet_selectors','timeline','pet_art'),
           [('async/'+messages.SHELL, lambda text: messages.layout(text, (source / 'chat-layout.js').read_text(encoding='utf-8'), pet_assets))]
-          if header_digest == LINUX_1201_HEADER_DIGEST else [adapter(messages.patch, messages.SHELL)])
+          if header_digest in SPLIT_BUILDS else [adapter(messages.patch, messages.SHELL)])
     group('pet_menu', ('desktop_bridge',), ('loader',), [adapter(messages.patch, messages.PET_MENU)])
     group('local_transcript', ('desktop_bridge',), ('loader','react','timeline'), [adapter(messages.patch, messages.LOCAL_TRANSCRIPT)])
     group('cloud_transcript', ('desktop_bridge',), ('loader','react','cloud_graph'), [adapter(messages.patch, messages.CLOUD_TRANSCRIPT)])
