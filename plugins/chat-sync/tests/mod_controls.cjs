@@ -42,7 +42,10 @@ async function run() {
     browser = await chromium.launch({channel:'chrome', chromiumSandbox:true});
     const page = await browser.newPage({viewport:{width:1000,height:800}});
     await page.exposeFunction('pluginCall', params => request('tools/call', params));
-    await page.setContent('<iframe title="Mod Controls" sandbox="allow-scripts" style="width:100%;height:735px"></iframe>');
+    // Use a real parent origin before Chrome isolates the sandboxed srcdoc frame.
+    await page.route('http://localhost/',route=>route.fulfill({contentType:'text/html',
+      body:'<iframe title="Mod Controls" sandbox="allow-scripts" style="width:100%;height:735px"></iframe>'}));
+    await page.goto('http://localhost/');
     await page.evaluate(html => {
       window.addEventListener('message', async event => {
         const m = event.data;
@@ -249,7 +252,8 @@ async function run() {
     db2.prepare('UPDATE threads SET archived=0 WHERE id=?').run(tid);
     db2.prepare("INSERT INTO threads(id,source,archived,name) VALUES(?,'cli',0,'Second chat')").run(chat2);
     db2.close();
-    const leaf=crypto.randomUUID();
+    const leaf=crypto.randomUUID(),duplicate=crypto.randomUUID();
+    state['local-projects'][duplicate]={id:duplicate,name:'Tartarus',rootPaths:[path.join(root,'Studio')]};
     const atoms=state['electron-persisted-atom-state']||={};
     atoms['sidebar-custom-sections-v3']={fixture:{sections:[{id:section,name:'Elysium'},{id:leaf,name:'Seurat'}]}};
     state['codex-mods-sidebar-groups-v1'].fixture.parents[leaf]='custom:'+section;
@@ -259,9 +263,14 @@ async function run() {
       await menus.moveItems(ids.map(id=>'local:'+id))[0].onSelect();
     },[tid,chat2]);
     await panel.getByRole('button',{name:'Refresh chat actions'}).click();
+    const moveTargets=panel.locator('#move-target');
+    await panel.getByLabel('Search projects and subsections').fill('Studio');
+    await moveTargets.locator('option').filter({hasText:'Studio'}).waitFor({state:'attached'});
+    assert.equal(await moveTargets.inputValue(),duplicate);
     await panel.getByLabel('Search projects and subsections').fill('seur');
-    await panel.getByRole('option',{name:'Tartarus › Elysium › Seurat'}).waitFor();
+    await moveTargets.locator('option').filter({hasText:/Tartarus · Cloud g-p-fixture · .* › Elysium › Seurat/}).waitFor({state:'attached'});
     await panel.getByRole('button',{name:'Preview move'}).click();
+    await panel.locator('#batch-lines').getByText(/Cloud g-p-fixture .* › Elysium › Seurat/).waitFor();
     await panel.getByRole('button',{name:'Apply batch on quit'}).click();
     await panel.getByText(/Queued:/).waitFor();
     const moved=JSON.parse(await fs.readFile(path.join(stateDir,'sidebar-group-change.json')));

@@ -5,6 +5,8 @@ description: Sync local Codex conversations across desktop profiles using a user
 
 For “Open Mod Controls”, call open_mod_controls. Use set_sync_paused when the user asks to pause or resume transfers. The panel shows last-attempt and receipt information and controls this computer’s visual settings. Fully reopen the patched desktop app to apply appearance switches.
 
+For moving chats from Desktop Mods 0.18.0, use **Project inbox → Review move… → Choose destination…**. Check the destination by folder or cloud backing and short ID when names match. **Preview move** shows the destination path. Only **Apply batch on quit** queues the changes.
+
 For “which chats would this desktop share?”, use preview_chat_sharing on the configured desktop. Search by title or UUID, or page through the results. It works while paused. Describe “needs checking” entries as candidates whose source or recovery state sync still has to verify. In Mod Controls, **Preview outgoing chats** also lets the user change individual local-only rules.
 
 In Mod Controls, **Sidebar changes** lets the user preview incoming changes, apply the displayed batch or undo the latest batch locally. Undo also works while transfers are paused. If the panel reports queued changes, fully quit and reopen the desktop to see the result.

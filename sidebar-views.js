@@ -96,6 +96,7 @@ function installSidebarViews() {
     label.append(check, 'Sort group chats by activity');
     menu.append(label);
   }
+  if (viewsAvailable && typeof installProjectInbox==='function') installProjectInbox(api,sidebarTools,menu);
   if (typeof installGroupChatTools === 'function') installGroupChatTools(api,sidebarTools,menu);
   if (api.featureStates?.project_catchup === 'ready') control('Project catch-up…', () =>
     window.dispatchEvent(new Event('csc-project-catchup')), menu);

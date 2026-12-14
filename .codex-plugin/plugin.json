@@ -1,6 +1,6 @@
 {
   "name": "codex-desktop-mods",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "Manage the Codex Desktop Mods patch for the Windows and Linux ChatGPT desktop apps.",
   "author": {
     "name": "Capronicus"
@@ -9,7 +9,7 @@
   "interface": {
     "displayName": "Codex Desktop Mods",
     "shortDescription": "Windows and Linux desktop mods",
-    "longDescription": "Manage sidebar colours, wider chats, the pet dock, timestamps and token usage on Windows and Linux. Check feature compatibility and review cached copies in Desktop maintenance.",
+    "longDescription": "Organise chats with Project inbox, clean up Recents and compare projects. Manage sidebar colours, wide chats, timestamps and token usage on Windows and Linux.",
     "developerName": "Capronicus",
     "category": "Developer Tools",
     "capabilities": [

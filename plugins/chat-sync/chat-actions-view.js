@@ -184,7 +184,8 @@ function groupPath(key) {
   return path;
 }
 function groupLabel(key) {
-  return groupPath(key).map(id => id.startsWith('custom:') ? groupData.sections[id.slice(7)] : groupData.projects[id]).join(' › ');
+  return groupPath(key).map(id => groupData.displayLabels?.[id] ||
+    (id.startsWith('custom:') ? groupData.sections[id.slice(7)] : groupData.projects[id])).join(' › ');
 }
 function filterMoveTargets(){
   if(!groupData)return;

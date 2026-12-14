@@ -394,7 +394,56 @@
     const actionDir=path.join(home,'chat-sync');
     const idPattern=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
     const cache=new Map();
-    async function load(compact) {
+    const hash=id=>require('node:crypto').createHash('sha256').update(id).digest('hex');
+    const list=value=>Array.isArray(value)?value:[];
+    const pinnedSection='01984de2-8f74-7c91-a3b2-5c5e937cf318';
+    async function openSteps(account) {
+      // The inbox is read-only. Do not create a new database on first use.
+      const file=path.join(home,'desktop-mods','next-steps.sqlite');
+      let db;
+      try {
+        await fs.access(file);
+        const {DatabaseSync}=require('node:sqlite');
+        db=new DatabaseSync(file,{readOnly:true});
+        const byChat=new Map();
+        for(const row of db.prepare('SELECT thread,turn,role,substr(body,1,240) AS text,created FROM notes WHERE account=? AND done=0 ORDER BY created DESC,id').iterate(account)){
+          const previous=byChat.get(row.thread);
+          if(previous)previous.count++;
+          else byChat.set(row.thread,{...row,count:1});
+        }
+        return byChat;
+      } catch(error) {
+        return error.code==='ENOENT'?new Map():null;
+      } finally {db?.close();}
+    }
+    function inboxContext(layout,cfg,account) {
+      const details={},sections=new Map(),nativeSections=new Map();
+      const atoms=layout['electron-persisted-atom-state']||{};
+      const pinned=new Set([...list(layout['pinned-thread-ids']),...list(atoms['app-server-pinned-thread-order-v1'])]);
+      for(const [owner,bucket] of Object.entries(atoms['sidebar-custom-sections-v3']||{})){
+        if(hash(owner)!==account)continue;
+        for(const section of list(bucket?.sections)){
+          if(typeof section?.name!=='string')continue;
+          if(section.hostSectionIds?.local)nativeSections.set(section.hostSectionIds.local,section.name);
+          for(const key of list(section.itemKeys)){
+            if(typeof key!=='string'||!key.startsWith('codex:thread:local:'))continue;
+            const id=key.slice('codex:thread:local:'.length);
+            if(!sections.has(id))sections.set(id,new Set());
+            sections.get(id).add(section.name);
+          }
+        }
+      }
+      for(const [id,p] of Object.entries(layout['local-projects']||{})){
+        if(!idPattern.test(id))continue;
+        const link=cfg.project_links?.[id],backing=p?.chatGptBacking;
+        const cloud=typeof backing?.accountId==='string' && hash(backing.accountId)===account?backing.projectId:null;
+        const folders=list(p?.rootPaths).filter(v=>typeof v==='string' && v);
+        if(typeof link?.folder==='string' && !folders.includes(link.folder))folders.push(link.folder);
+        details[id]={folders,cloud,shared:link?.shared||null,localOnly:list(cfg.private_projects).includes(id)};
+      }
+      return {details,sections,nativeSections,pinned};
+    }
+    async function load(compact, inboxAccount) {
       async function snapshot(file) {
         try { return JSON.parse(await fs.readFile(file,'utf8')); }
         catch (error) { if (error.code==='ENOENT') return {}; throw error; }
@@ -408,6 +457,27 @@
       const stable = new Map(Object.entries(aliases).map(([key,id])=>[id,key]));
       for (const [key,record] of Object.entries(layout['local-projects'] || {}))
         if (idPattern.test(key)) projects[key] = record.name || key;
+      const inbox=inboxAccount?inboxContext(layout,cfg,inboxAccount):null;
+      const roots=new Map(),projectless=new Set(list(layout['projectless-thread-ids']));
+      const normal=p=>process.platform==='win32'?p.toLowerCase():p;
+      for(const [key,p] of Object.entries(layout['local-projects']||{})){
+        if(!idPattern.test(key))continue;
+        for(const folder of list(p?.rootPaths)){
+          if(typeof folder!=='string'||!path.isAbsolute(folder))continue;
+          const root=normal(path.resolve(folder));
+          roots.set(root,roots.has(root) && roots.get(root)!==key?null:key);
+        }
+      }
+      function folderOwner(cwd){
+        if(!roots.size || typeof cwd!=='string' || !path.isAbsolute(cwd))return null;
+        let dir=normal(path.resolve(cwd));
+        for(;;){
+          if(roots.has(dir))return roots.get(dir);
+          const parent=path.dirname(dir);
+          if(parent===dir)return null;
+          dir=parent;
+        }
+      }
       const catalog = path.join(home,'state_5.sqlite');
       const chats = [];
       if (cfg.device) devices[cfg.device] = cfg.device_name || 'This device';
@@ -420,25 +490,59 @@
         if (await fs.stat(catalog).catch(error=>{if(error.code!=='ENOENT')throw error;})) {
           const {DatabaseSync} = require('node:sqlite');
           db = new DatabaseSync(catalog,{readOnly:true});
-          const cols = new Set(db.prepare('PRAGMA table_info(threads)').all().map(row=>row.name));
-          const fields = (compact ? ['id','project_id','source'] :
-              ['id','title','name','updated_at','updated_at_ms','project_id','source']).filter(key=>cols.has(key));
+          const columns=table=>new Set(db.prepare('PRAGMA table_info('+table+')').all().map(row=>row.name));
+          const cols=columns('threads'),projectCols=columns('projects');
+          if(projectCols.has('id') && projectCols.has('name')){
+            const fields=projectCols.has('metadata')?'id,name,metadata':'id,name';
+            for(const p of db.prepare('SELECT '+fields+' FROM projects').iterate()){
+              if(!idPattern.test(p.id))continue;
+              try{
+                const key=JSON.parse(p.metadata||'{}')['codex.localProjectId'];
+                if(idPattern.test(key) && !stable.has(p.id))stable.set(p.id,key);
+              }catch{/* Optional project metadata. */}
+              const id=stable.get(p.id)||p.id;
+              projects[id]??=p.name||id;
+            }
+          }
+          if(inbox){
+            const sec=columns('thread_sections');
+            if(sec.has('id') && sec.has('name'))for(const row of db.prepare('SELECT id,name FROM thread_sections').iterate()){
+              if(row.name && !inbox.nativeSections.has(row.id))inbox.nativeSections.set(row.id,row.name);
+            }
+          }
+          const fields = ['id','project_id','source','cwd',...(compact?[]:['title','name','updated_at','updated_at_ms']),
+            ...(inbox?['thread_section_id']:[])].filter(key=>cols.has(key));
           if (cols.has('id')) for (const row of db.prepare('SELECT '+fields.join(',')+' FROM threads'+
               (cols.has('archived')?' WHERE archived=0':'')).iterate()) {
             if (!idPattern.test(row.id) || row.source?.includes('subagent')) continue;
             const assignment = layout['thread-project-assignments']?.[row.id];
-            const project = assignment?.projectId ?? stable.get(row.project_id) ?? row.project_id;
+            const assigned=assignment?.projectId || row.project_id;
+            const project=assigned?(stable.get(assigned)||assigned):projectless.has(row.id)?null:folderOwner(row.cwd);
             if(compact){chats.push({id:row.id,project});continue;}
             const receipt = current && !privateChats.has(row.id) ? receipts.chats?.[row.id] : null;
             const received = receipt?.received_by || [], busy = receipt?.waiting_on || [];
             for (const peer of [receipt?.origin,...received,...busy])
               if(peer && idPattern.test(peer.device)) devices[peer.device]=peer.name;
+            if(inbox){
+              const groups=inbox.sections.get(row.id)||new Set();
+              const sid=row.thread_section_id;
+              if(sid!==pinnedSection && inbox.nativeSections.has(sid))groups.add(inbox.nativeSections.get(sid));
+              chats.push({id:row.id,title:row.name||row.title||row.id,project,origin:receipt?.origin?.device,
+                updated:row.updated_at_ms||(row.updated_at||0)*1000,pinned:inbox.pinned.has(row.id)||sid===pinnedSection,
+                sections:[...groups],byFolder:!assigned && !!project});
+              continue;
+            }
             chats.push({id:row.id,title:row.name || row.title || row.id,project,
               updated:row.updated_at_ms || (row.updated_at || 0)*1000,origin:receipt?.origin?.device,
               shared:['saved','received'].includes(receipt?.status),received:received.map(p=>p.device),busy:busy.map(p=>p.device)});
           }
         }
       } finally { db?.close(); }
+      if(inbox){
+        const steps=await openSteps(inboxAccount);
+        if(steps)for(const chat of chats)if(steps.has(chat.id))chat.step=steps.get(chat.id);
+        return {chats,projects,devices,details:inbox.details,stepsAvailable:!!steps};
+      }
       return {chats,projects,devices,device:cfg.device};
     }
     async function revision(account,compact) {
@@ -454,9 +558,14 @@
       return require('node:crypto').createHash('sha256').update([account,compact,...stamps].join('|')).digest('hex');
     }
     let queue=Promise.resolve(),owner;
-    parentPort.on('message',({id,account,compact,previous,force})=>{
+    parentPort.on('message',({id,account,compact,previous,force,inbox})=>{
       queue=queue.then(async()=>{
         if(owner!==account){cache.clear();owner=account;}
+        if(inbox){
+          // Account-specific notes and memberships are never in the polling cache.
+          parentPort.postMessage({id,value:{...await load(false,account),account}});
+          return;
+        }
         const version=await revision(account,compact);
         let result=cache.get(compact);
         if(force || result?.version!==version) {
@@ -499,7 +608,7 @@
     const result=await new Promise((resolve,reject)=>{
       cataloguePending.set(id,{resolve,reject});
       worker.ref();
-      worker.postMessage({id,account,compact:options?.compact===true,force:options?.force===true,
+      worker.postMessage({id,account,inbox:options?.inbox===true,compact:options?.compact===true,force:options?.force===true,
         previous:typeof options?.previous==='string'?options.previous.slice(0,64):null});
     });
     if(current()!==account)throw Error('The active account changed. Refresh the catalogue.');
@@ -521,9 +630,12 @@
     if(input.action==='create-subsection' && !ctx.project)throw Error('Choose a local project.');
     for (const [key,limit] of [['reference',4096],['item',160]]) if (typeof input[key]==='string') ctx[key]=input[key].slice(0,limit);
     if(input.action==='move-chats'){
+      ctx.account=colourAccount();
+      if(input.scope && input.scope!==require('node:crypto').createHash('sha256').update(ctx.account).digest('hex'))
+        throw Error('Your account changed. Reopen Project inbox.');
       if(!Array.isArray(input.chats)||!input.chats.length||input.chats.length>500||
           !input.chats.every(id=>typeof id==='string'&&idPattern.test(id)))throw Error('Choose local chats.');
-      ctx.chats=[...new Set(input.chats)];ctx.account=colourAccount();
+      ctx.chats=[...new Set(input.chats)];
     }
     if(input.action==='new-bookmark'){
       if(typeof input.anchor!=='string'||input.anchor.length>2048)throw Error('Invalid bookmark selection.');

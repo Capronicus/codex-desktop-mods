@@ -170,8 +170,8 @@
       }
       return byId;
     }
-    async function files() {
-      if (!snapshot || Date.now() >= expires) {
+    async function files(refresh=false) {
+      if (refresh || !snapshot || Date.now() >= expires) {
         expires = Date.now()+3000;
         snapshot = discover().catch(e=>{snapshot=null; throw e;});
       }
@@ -512,9 +512,9 @@
     const latestTurn=db.prepare(`SELECT ord,data FROM turns t WHERE thread=? AND (? OR direct=1) AND
       NOT EXISTS(SELECT 1 FROM turns parent WHERE parent.thread=? AND parent.id=t.id) ORDER BY ord DESC LIMIT 1`);
     async function projectEvidence(request) {
-      const {cursor,...scope}=request;
+      const {cursor,refresh,...scope}=request;
       const signature=JSON.stringify(scope);
-      const files=await reader.files();
+      const files=await reader.files(!cursor && refresh===true);
       let state;
       if(cursor){
         state=evidenceSessions.get(cursor);evidenceSessions.delete(cursor);
@@ -641,7 +641,7 @@
     const thread=uuid.test(raw?.thread)?raw.thread:null;
     if((!project && !threads?.length && !thread) || (raw?.cursor && !uuid.test(raw.cursor)))return {threads:[],cursor:null,skipped:0};
     const date=v=>v==null?null:new Date(v).toISOString();
-    return send({evidence:{project,threads,thread,latest:raw?.latest===true,since:date(raw.since),until:date(raw.until),cursor:raw.cursor||null}});
+    return send({evidence:{project,threads,thread,latest:raw?.latest===true,refresh:raw?.refresh===true,since:date(raw.since),until:date(raw.until),cursor:raw.cursor||null}});
   };
   function desktopClient(event) {
     if(!event.senderFrame || event.senderFrame!==event.sender.mainFrame || !/^app:\/\/-\/(?:index|detached-window)\.html(?:[?#]|$)/.test(event.senderFrame.url))

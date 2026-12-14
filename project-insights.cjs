@@ -89,6 +89,17 @@
   ipcMain.handle('local-project:insights',async (event,input)=>{
     if(!event.senderFrame || event.senderFrame!==event.sender.mainFrame ||
        !/^app:\/\/-\/(?:index|detached-window)\.html(?:[?#]|$)/.test(event.senderFrame.url))throw Error('Unavailable project view.');
+    if(input?.op==='finished' && Array.isArray(input.threads) && input.threads.length>0 &&
+       input.threads.length<=128 && input.threads.every(valid)){
+      const page=await history().evidence({threads:input.threads,latest:true,refresh:input.refresh===true,cursor:input.cursor??null});
+      const rows=[];
+      for(const doc of page.threads){
+        const tail=latestTurn(doc);
+        if(valid(tail?.turn) && tail.completedAt && !tail.needsInput)
+          rows.push({...link(doc,tail),date:tail.completedAt,summary:String(tail.reply||tail.prompt||'').slice(0,200)});
+      }
+      return {rows,skipped:page.skipped||0,cursor:page.cursor??null};
+    }
     if(input?.op==='questionTurns' && Array.isArray(input.threads) && input.threads.length<=32 && input.threads.every(valid))
       return questionTurns(input.threads);
     if(input?.op==='overlap' && Array.isArray(input.active) && input.active.length<=4096 &&

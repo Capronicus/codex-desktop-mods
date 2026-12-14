@@ -42,7 +42,7 @@ jobs:
       - name: Exercise release controls in Chromium
         run: >
           node --test --test-concurrency=1 tests/group-chat-tools.cjs tests/maintenance-ui.cjs
-          tests/animated-words.cjs tests/marks-bridge.cjs tests/saved-views.cjs
+          tests/project-inbox.cjs tests/animated-words.cjs tests/marks-bridge.cjs tests/saved-views.cjs
           tests/project-insights-ui.cjs tests/chat-review-ui.cjs tests/file-history-ui.cjs tests/saved-work-sessions-ui.cjs
       - uses: actions/setup-python@v5
         with:

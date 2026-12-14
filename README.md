@@ -9,6 +9,20 @@ Unofficial mods for the Windows and Linux ChatGPT desktop apps with Codex. They 
 
 The Windows patch includes renderer checks for the x64 Microsoft Store package `OpenAI.Codex 26.1117.4957.0` and supports the earlier `26.1103.4239.0` package. Tested with Linux desktop builds `26.1027.51404`, `26.1029.61003`, `26.1103.31037`, `26.1103.32239`, `26.1103.60933`, `26.1117.41037`, `26.1120.50957`, `26.1201.41126` and `26.1209.41427` installed at `/usr/lib/chatgpt`. The visual mods install together. For chat history across computers, install **Codex Chat Sync** separately from the same marketplace.
 
+## Organising chats in 0.18.0
+
+Open **Project inbox** in the sidebar. It uses the local chat catalogue and leaves your saved views and project visit times unchanged.
+
+- **Unassigned** shows local chats without a project. A matching checkout folder can identify the project when the desktop has no explicit assignment. An explicit projectless choice wins over a folder match.
+- **Needs my input** shows current requests, including those outside the visible sidebar. Snoozed requests return when they wake up.
+- **Open next steps** shows the newest unfinished note for each chat. Jump to the turn or open the other steps in Chat review.
+- **Finished since last visit** checks the latest recorded turn for chats updated since each project’s previous visit. It skips active and waiting chats. The view needs a recorded visit and local history. Use **Refresh** to check again.
+- **Projects → Same names only** compares names without regard to case. Expand a project to see its local chats, folder, device of origin, cloud backing, pins and sections where available. Local chat counts exclude archived chats and subagents. Projects with matching names remain separate.
+
+Select up to 500 chats across views and choose **Review move…**. Check the current pins and sections, then choose a destination in **Mod Controls** from **Chat Sync 0.18.0**. Moving a chat can replace its current section or pin. The destination picker and batch preview distinguish identically named projects by folder or cloud backing and a short ID. Only **Apply batch on quit** queues the move. No shared sync folder is required.
+
+For a shorter sidebar, enable **Saved views → Hide chats already shown above**. It hides a repeated Recents row only when an earlier, expanded group displays the same chat on the same host. Pending and snoozed requests stay visible. Disable the option to restore the native list. It defaults to off and stays on this computer.
+
 ## Desktop maintenance in 0.17.0
 
 Open **Saved views → Desktop maintenance…** or choose **Desktop maintenance** from the plugin. Compare the plugin, prepared and running versions. After applying a change, fully quit ChatGPT including the tray, then reopen it from the applications menu on Linux or **ChatGPT (Desktop Mods)** on Windows.

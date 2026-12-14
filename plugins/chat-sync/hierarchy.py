@@ -1,4 +1,5 @@
 """Convert local sidebar groups using Codex metadata and the desktop's saved layout."""
+from collections import Counter
 from contextlib import closing
 from pathlib import Path
 import os
@@ -67,6 +68,38 @@ def placement(layout, action, source, parent):
     return owner, [node[len(SECTION):] for node in descendants if node != root]
 
 
+def distinct_labels(parents, sections):
+    """Keep stored names unchanged. Distinguish same-name move destinations."""
+    counts = Counter(name.strip().casefold() for name in
+                     [*(p["name"] for p in parents.values()), *sections.values()])
+    labels = {}
+    for key, project in parents.items():
+        name = project["name"]
+        if counts[name.strip().casefold()] < 2:
+            continue
+        folder = next((p for p in project.get("rootPaths") or [] if isinstance(p, str) and p), "")
+        cloud = (project.get("chatGptBacking") or {}).get("projectId")
+        kind = folder or ("Cloud " + cloud if cloud else "Local project")
+        labels[key] = f"{name} · {kind} · {key[-6:]}"
+    for key, name in sections.items():
+        if counts[name.strip().casefold()] > 1:
+            labels[SECTION + key] = f"{name} · Section · {key[-6:]}"
+    return labels
+
+
+def target_label(groups, key):
+    parts, seen = [], set()
+    while key and key not in seen:
+        seen.add(key)
+        section = key.startswith(SECTION)
+        name = groups["sections"].get(key[7:]) if section else groups["projects"].get(key)
+        if not name:
+            break
+        parts.append(groups["displayLabels"].get(key, name))
+        key = groups["parents"].get(key[7:]) if section else None
+    return " › ".join(reversed(parts))
+
+
 def inventory(layout=None):
     layout = layout or desktop.Layout(sync.HOME)
     sections = {s["id"]: s["name"] for s in layout.sections if s["id"] != desktop.PINNED}
@@ -74,6 +107,7 @@ def inventory(layout=None):
     local = {key: project["name"] for key, project in parents.items()}
     job = sync.read_json(sync.STATE / QUEUE, {})
     return {"projects": local, "linkedProjects": [key for key,p in parents.items() if p.get("chatGptBacking")],
+            "displayLabels": distinct_labels(parents, sections),
             "projectAliases": {native:key for key,native in layout.project_ids.items() if key in parents},
             "sections": sections, "parents": group_state(layout).get("parents", {}),
             "ready": bool(layout.enabled and layout.account), "pending": job.get("label", "") if job.get("account")==layout.account else "",
@@ -130,7 +164,7 @@ def group_batch(steps, commit=False, review=""):
                 label = ", ".join(titles[t] for t in ids)
             else:
                 raise ValueError("Choose an existing section or project.")
-            location = groups["sections"].get(parent[7:]) if parent.startswith(SECTION) else groups["projects"].get(parent)
+            location = target_label(groups, parent)
             if action != "assign":
                 if parent: parents[source] = parent
                 else: parents.pop(source,None)

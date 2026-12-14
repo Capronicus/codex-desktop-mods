@@ -41,6 +41,13 @@ const {randomUUID}=require('node:crypto'),{DatabaseSync}=require('node:sqlite'),
     assert.equal(result.rows.length,1);assert.equal(result.rows[0].file,'src/file.js');assert.equal(result.rows[0].worktree,checkout);
     assert.deepEqual(result.rows[0].chats.map(r=>r.thread),[a,b]);assert.deepEqual(result.rows[0].chats.map(r=>r.turn),[turns[0],turns[1]]);
     assert.deepEqual((await call({op:'overlap',active:[{thread:a,turn:randomUUID()},{thread:b}]})).rows,[]);
+    const fresh=randomUUID(),freshTurn=randomUUID();
+    await fs.writeFile(path.join(dir,'rollout-project-'+fresh+'.jsonl'),
+      rec(0,'session_meta',{id:fresh,cwd:checkout})+start(freshTurn,1)+done(freshTurn,6));
+    const inbox=await call({op:'finished',threads:[fresh,d,e,f],refresh:true});
+    assert.deepEqual(inbox.rows.map(r=>r.thread).sort(),[d,fresh].sort());
+    assert.equal(inbox.rows.find(r=>r.thread===fresh).turn,freshTurn);
+    await assert.rejects(call({op:'finished',threads:Array(129).fill(d)}));
     const rows={finished:[],files:[],questions:[]};let cursor=null;
     do{const r=await call({op:'catchup',project:'p',since:base+7500,until:base+60000,cursor});
       for(const k of Object.keys(rows))rows[k].push(...r[k]);cursor=r.cursor;

@@ -43,7 +43,7 @@ MOD_FILES = ('sidebar-colours.py', 'runtime_cache.py', 'asar.py', 'sidebar-colou
              'mod_assets.py', 'renderer-1117-inputs.json', 'renderer-1117-windows-inputs.json',
              'local-history-search.cjs', 'chat-history-search.js',
              'chat-review-tools.cjs', 'chat-review-tools.js', 'renderer_1117_activity.py', 'sidebar-activity.js',
-             'group-chat-tools.js', 'project-insights.cjs', 'project-insights.js',
+             'group-chat-tools.js', 'project-insights.cjs', 'project-insights.js', 'project-inbox.js',
              'saved-work-sessions.cjs', 'saved-work-sessions.js')
 TRANSCRIPT = 'virtualized-turn-list-849fe48ea6b5.js'
 CLOUD_TRANSCRIPT = 'chatgpt-conversation-turn-content-48014b7b6a96.js'
@@ -288,7 +288,7 @@ def build_info():
     for name in MOD_FILES:
         source.update(name.encode() + b'\0')
         source.update((SOURCE / name).read_bytes().replace(b'\r\n', b'\n'))
-    return {'version': '0.17.0', 'build': source.hexdigest()[:12]}
+    return {'version': '0.18.0', 'build': source.hexdigest()[:12]}
 
 
 def add_cached_report(result, manifest):

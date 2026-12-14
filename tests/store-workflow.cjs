@@ -50,6 +50,32 @@ async function verifyWorkflow(endpoint, projectName) {
     assert.notEqual(finished,waiting);
     assert.match(finishTurn,/^[a-f0-9-]{36}$/i);
     await page.waitForFunction(id=>!window.cscGroupActivity.snapshot().running.includes(id),finished);
+    const inbox=page.locator('#csc-inbox');
+    await page.locator('#csc-project-inbox-open').click();
+    await inbox.getByRole('button',{name:'Needs my input',exact:true}).click();
+    await inbox.locator('.inbox-link').filter({hasText:title}).waitFor();
+    await inbox.getByRole('button',{name:'Finished since last visit'}).click();
+    await inbox.locator('.inbox-link').filter({hasText:/Project release report completed/i}).waitFor();
+    const choice=inbox.locator('.inbox-row input[type=checkbox]').first();
+    await choice.check();
+    await inbox.getByRole('button',{name:'Review move…'}).click();
+    await inbox.getByRole('button',{name:'Choose destination…'}).waitFor();
+    await inbox.getByRole('button',{name:'Back',exact:true}).click();
+    assert.ok(await choice.isChecked());
+    if(process.env.INBOX_SCREENSHOT)await inbox.screenshot({path:process.env.INBOX_SCREENSHOT});
+    await inbox.getByRole('button',{name:'Close',exact:true}).click();
+    const clean=views.getByLabel('Hide chats already shown above');
+    if(!await views.evaluate(n=>n.open))await views.locator('summary').click();
+    if(process.platform==='linux'){
+      const recent=id=>page.locator('[data-sidebar-project-container-id="chats"] [data-csc-chat-key="local:'+id+'"]');
+      await recent(finished).waitFor();
+      await clean.check();
+      await recent(finished).waitFor({state:'hidden'});
+      assert.ok(await recent(waiting).isVisible());
+      await clean.uncheck();
+      await recent(finished).waitFor();
+    }
+    console.log('PASS project inbox with a pending question and a completed chat.');
     await savedAction('Manage waiting requests…');
     const manager=page.getByRole('dialog',{name:'Waiting requests'});
     await manager.getByRole('button',{name:'Snooze',exact:true}).click();

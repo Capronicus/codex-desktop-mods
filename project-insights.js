@@ -235,7 +235,9 @@ function installProjectInsights() {
     }
     rerender=()=>draw();switchView(mode);
   }
-  window.cscProjectReview={open,openShared:()=>open(null,null,'shared')};
+  // Reading the inbox must not start a visit or advance another project's clock.
+  window.cscProjectReview={open,openShared:()=>open(null,null,'shared'),
+    visitStart:(account,project)=>catalog?.account===account?visits.get(project)?.since:undefined};
   window.addEventListener('csc-project-catchup',e=>open(e.detail?.project,e.detail?.title));
   window.addEventListener('csc-group-activity',()=>{
     queueTrack();
