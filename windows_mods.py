@@ -25,6 +25,8 @@ FAMILY = 'OpenAI.Codex_2p2nqsd0c76g0'
 MARKER = 'Capronicus Codex Desktop Mods launcher'
 EXE = 'ChatGPT.exe'
 ASAR = Path('resources') / 'app.asar'
+WEBVIEW = ASAR.with_name('webview.asar')
+MANIFEST = ASAR.with_name('codex-mod-build.json')
 REV = re.compile(r'[0-9a-f]{64}')
 STAGING = re.compile(r'tmp[0-9a-z_]{8}')
 # Electron stores the ASAR header hash in the INTEGRITY/ELECTRONASAR PE resource.
@@ -96,10 +98,15 @@ def tool_version():
     return digest.hexdigest()
 
 
+def archives(app):
+    return (ASAR, WEBVIEW) if (app / WEBVIEW).is_file() else (ASAR,)
+
+
 def revision(app, version, tools):
     digest = hashlib.sha256((str(app) + '\0' + version + '\0' + tools).encode('utf-8'))
-    for file in (app / EXE, app / ASAR):
-        st = file.stat()
+    for name in (Path(EXE), *archives(app)):
+        digest.update(name.as_posix().encode())
+        st = (app / name).stat()
         digest.update(struct.pack('<QQ', st.st_size, st.st_mtime_ns))
     return digest.hexdigest()
 
@@ -115,7 +122,30 @@ def retire(path):
     return path.rename(path.with_name('retired-' + secrets.token_hex(32)))
 
 
-def runtime(app, version, root):
+def complete(app, dest, key):
+    try:
+        if not cache_directory(dest) or not cache_directory(dest / 'resources'):
+            return False
+        for name in (EXE, '.complete', MANIFEST, *archives(app)):
+            info = (dest / name).lstat()
+            if (not stat.S_ISREG(info.st_mode) or not info.st_size
+                    or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                return False
+        return (dest / '.complete').read_text(encoding='ascii') == key
+    except (OSError, UnicodeError):
+        return False
+
+
+def failure(root, key):
+    try:
+        doc = json.loads((root / 'unsupported.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) and doc.get('revision') == key and isinstance(doc.get('reason'), str) else None
+
+
+def runtime(app, version, root, retry=False):
+    from renderer_1117 import UnsupportedBuild
     key = revision(app, version, tool_version())
     cache = root / 'runtimes'
     dest = cache / key
@@ -125,28 +155,47 @@ def runtime(app, version, root):
     if os.path.lexists(dest):
         if not cache_directory(dest):
             raise ValueError('The runtime cache path is not an ordinary directory.')
-        if (dest / '.complete').is_file() and (dest / EXE).is_file() and (dest / ASAR).is_file():
+        if complete(app, dest, key):
             return dest
         if running_copy(dest):
             raise ValueError('Quit the modded desktop app, including its tray icon, then retry to rebuild its cached copy.')
         retire(dest)
+    blocked = failure(root, key)
+    if blocked:
+        if not retry:
+            raise ValueError(blocked['reason'])
+        # A fresh probe may fail for a transient reason. Do not retain an older refusal.
+        (root / 'unsupported.json').unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         stage = Path(tmp) / 'app'
+        (stage / 'resources').mkdir(parents=True)
+        original = app / ASAR
+        # The patcher validates before writing anything. Reject incompatible
+        # renderers before copying the rest of the Store installation.
+        try:
+            report = patcher.patch_archive(stage / ASAR, archive=original)
+        except UnsupportedBuild as error:
+            if key == revision(app, version, tool_version()):
+                patcher.atomic_write(root / 'unsupported.json', json.dumps({
+                    'revision': key, 'reason': str(error), 'compatibility': error.report}).encode())
+            raise
 
         def skip(folder, names):
-            return ['app.asar'] if Path(folder) == app / 'resources' else []
+            if Path(folder) != app / 'resources':
+                return []
+            return [name.name for name in archives(app) if (stage / name).is_file()]
 
-        # Copy protected package files as ordinary user files without read-only attributes.
-        shutil.copytree(app, stage, copy_function=shutil.copyfile, ignore=skip)
-        original = app / ASAR
-        report = patcher.patch_archive(stage / ASAR, archive=original)
+        shutil.copytree(app, stage, copy_function=shutil.copyfile, ignore=skip, dirs_exist_ok=True)
         (stage / 'resources/codex-mod-build.json').write_text(
             json.dumps({**patcher.build_info(), 'compatibility': report}), encoding='utf-8')
         set_integrity(stage / EXE, asar_hash(original), asar_hash(stage / ASAR))
         if key != revision(app, version, tool_version()):
             raise ValueError('Windows updated ChatGPT during installation. Retry the operation.')
         (stage / '.complete').write_text(key, encoding='ascii')
+        if not complete(app, stage, key):
+            raise ValueError('The staged desktop copy is incomplete.')
         stage.rename(dest)
+        (root / 'unsupported.json').unlink(missing_ok=True)
     return dest
 
 
@@ -231,13 +280,39 @@ def running_copy(directory):
     return answer == 'busy'
 
 
-def prune(root, keep=None):
+def cache_entries(root):
+    import runtime_cache
+    cache = root / 'runtimes'
+    try:
+        state = json.loads((root / 'runtime.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    try:
+        # One process query for the entire inventory, including old revisions.
+        identifiers = powershell(r"""
+            $prefix=$env:MOD_CACHE+'\'
+            foreach ($p in (Get-CimInstance Win32_Process -ErrorAction Stop)) {
+              if (!$p.ExecutablePath -and $p.Name -in @('ChatGPT.exe','Codex.exe')) { Write-Output '?'; break }
+              if ($p.ExecutablePath -and $p.ExecutablePath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) {
+                Write-Output $p.ExecutablePath.Substring($prefix.Length).Split('\')[0]
+              }
+            }
+        """, MOD_CACHE=cache)
+        busy = None if '?' in identifiers else set(identifiers.lower().splitlines())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        busy = None
+    return runtime_cache.inspect_cache(cache, state.get('current'), state.get('previous'), busy)
+
+
+def prune(root, keep=None, previous=None):
     directory = root / 'runtimes'
     if not directory.is_dir():
         return True
     if not cache_directory(directory):
         raise ValueError('Expected an ordinary runtime cache directory.')
-    old = [p for p in directory.iterdir() if REV.fullmatch(p.name) and p != keep and cache_directory(p)]
+    old = [p for p in directory.iterdir() if REV.fullmatch(p.name) and p not in (keep, previous) and cache_directory(p)]
     retired = [p for p in directory.glob('retired-*') if REV.fullmatch(p.name[8:]) and cache_directory(p)]
     # An interrupted rebuild leaves its staging copy. Builds hold the install lock,
     # so any staging directory seen here is finished with.
@@ -265,7 +340,13 @@ def prune(root, keep=None):
 def prune_unused(root, keep):
     # A denied process query or a locked old helper should not block the new app.
     try:
-        prune(root, keep)
+        current = json.loads((root / 'runtime.json').read_text(encoding='utf-8'))
+        if not isinstance(current, dict) or current.get('current') != keep.name:
+            return
+        previous = current.get('previous')
+        if previous is not None and not (isinstance(previous, str) and REV.fullmatch(previous)):
+            return
+        prune(root, keep, keep.parent / previous if previous else None)
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
 
@@ -280,12 +361,45 @@ def status():
     elif kind == 'stock':
         state = 'not_installed'
     else:
-        path = data_dir() / 'runtimes' / revision(*pkg, tool_version())
-        state = 'ready' if (path / '.complete').is_file() and (path / EXE).is_file() and (path / ASAR).is_file() else 'needs_refresh'
+        key = revision(*pkg, tool_version())
+        path = data_dir() / 'runtimes' / key
+        state = 'ready' if complete(pkg[0], path, key) else 'needs_refresh'
+        blocked = failure(data_dir(), key)
+        if state != 'ready' and blocked:
+            return {'desktop_build': pkg[1], 'menu_launcher': kind, 'patch_state': 'incompatible_build',
+                    'reason': blocked.get('reason'), 'compatibility': blocked.get('compatibility'),
+                    'compatibility_source': 'cached failure'}
     result = {'desktop_build': pkg and pkg[1], 'menu_launcher': kind, 'patch_state': state}
     if state == 'ready':
         patcher.add_cached_report(result, path / 'resources/codex-mod-build.json')
     return result
+
+
+def save_ready(root, dest):
+    try:
+        current = json.loads((root / 'runtime.json').read_text(encoding='utf-8'))
+        if isinstance(current, dict) and current.get('current') == dest.name and (root / 'build-ready.json').is_file():
+            return
+    except (OSError, ValueError):
+        current = {}
+    previous = current.get('current') if isinstance(current, dict) else None
+    if previous == dest.name:
+        previous = current.get('previous')
+    if not isinstance(previous, str) or not REV.fullmatch(previous) or previous == dest.name:
+        # Older launchers only saved a build manifest. Retain the newest
+        # complete copy on upgrade, even when the previous app has exited.
+        import runtime_cache
+        candidates = []
+        for candidate in dest.parent.iterdir():
+            if candidate != dest and REV.fullmatch(candidate.name):
+                try:
+                    if runtime_cache.windows_layout(candidate):
+                        candidates.append((candidate.stat().st_mtime_ns, candidate.name))
+                except (OSError, UnicodeError):
+                    continue
+        previous = max(candidates)[1] if candidates else None
+    patcher.atomic_write(root / 'build-ready.json', (dest / MANIFEST).read_bytes())
+    patcher.atomic_write(root / 'runtime.json', json.dumps({'current':dest.name,'previous':previous}).encode())
 
 
 def apply():
@@ -295,10 +409,10 @@ def apply():
         pkg = package()
         if not pkg:
             raise ValueError('Install the Windows ChatGPT desktop app with Codex from the Microsoft Store.')
-        dest = runtime(*pkg, root)
+        dest = runtime(*pkg, root, retry=True)
         tools = install_tools(root)
         save_shortcut(root, tools, pkg[0] / EXE)
-        patcher.atomic_write(root / 'build-ready.json', (dest / 'resources/codex-mod-build.json').read_bytes())
+        save_ready(root, dest)
         prune_unused(root, dest)
     return 'Installed. Fully quit ChatGPT, then open ChatGPT (Desktop Mods) from Start.'
 
@@ -307,6 +421,8 @@ def remove():
     with locked() as root:
         if shortcut_kind() == 'mod':
             shortcut().unlink()
+        for name in ('build-ready.json', 'runtime.json', 'unsupported.json'):
+            (root / name).unlink(missing_ok=True)
         if not prune(root):
             return 'Shortcut removed. Quit the modded app and run removal again to clean up the cache.'
         directory = root / 'tools'
@@ -379,8 +495,10 @@ def launch():
             pkg = package()
             if not pkg:
                 raise ValueError('The Windows ChatGPT package is unavailable.')
-            ready = (root / 'runtimes' / revision(*pkg, tool_version()) / '.complete').is_file()
+            key = revision(*pkg, tool_version())
+            ready = complete(pkg[0], root / 'runtimes' / key, key) or failure(root, key)
             dest = runtime(*pkg, root) if ready else with_progress(lambda: runtime(*pkg, root))
+            save_ready(root, dest)
             prune_unused(root, dest)
             start_packaged(dest / EXE)
     except Exception as exc:  # Any failure to prepare the patched copy opens the stock app.

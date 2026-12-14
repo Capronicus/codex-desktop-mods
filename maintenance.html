@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desktop maintenance</title>
+<style>
+:root{color-scheme:light dark;--ink:light-dark(#19201f,#eef2f1);--muted:light-dark(#56625e,#acb6b3);--line:color-mix(in srgb,var(--ink) 14%,transparent);--panel:color-mix(in srgb,var(--ink) 4%,transparent);--accent:light-dark(#116754,#83dfc1);--warn:light-dark(#9e4327,#ffb098)}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);font:14px/1.5 system-ui,sans-serif}
+main{max-width:780px;padding:clamp(14px,4vw,36px);margin:auto}header,.row,.actions{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:clamp(21px,4vw,26px);font-weight:620;letter-spacing:-.7px}h2{font-size:16px;letter-spacing:-.25px}
+small,p,.muted{color:var(--muted)}small{font-size:12px}section{border-top:1px solid var(--line);margin-top:22px;padding-top:20px}
+button{color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:9px;min-height:34px;padding:6px 12px;font:inherit;font-weight:550;cursor:pointer}
+button:hover{background:var(--line)}button:disabled{opacity:.55;cursor:default}summary{cursor:pointer;font-weight:550;padding:10px 0}
+#status{border-radius:8px;color:var(--accent);font-weight:650}#status.warn,.warn,#notice.error{color:var(--warn)}
+#versions{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:8px;margin:16px 0}
+#versions div{background:var(--panel);border-radius:12px;padding:12px}#versions strong{font-size:18px;display:block;font-variant-numeric:tabular-nums}
+.row{border-bottom:1px solid var(--line);padding:9px 0}.row>*{min-width:0;overflow-wrap:anywhere}.row>:first-child{flex:1;min-width:120px}
+#notice:not(:empty),#issue:not(:empty){margin:12px 0}#copies{max-height:300px;overflow:auto;scrollbar-gutter:stable;font-variant-numeric:tabular-nums}
+#bar{height:8px;border-radius:4px;overflow:hidden;background:var(--line);margin:14px 0 8px}#used{height:100%;background:var(--accent)}
+#total{font-weight:600;font-size:19px}#confirm,#offer{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:14px;margin:12px 0}
+#remove{background:#a83d2d;color:white}#confirm p,#offer p{margin-bottom:12px}#review{margin-top:8px}
+[hidden]{display:none!important}
+</style></head>
+<body><main>
+<header><div><h1>Desktop maintenance</h1><p id="build">Checking this computer…</p></div><button id="refresh" disabled>Refresh</button></header>
+<p id="notice" role="status" aria-live="polite"></p>
+<div id="content" hidden>
+<section><div class="actions"><h2>Desktop Mods</h2><span id="status"></span></div>
+<div id="versions"></div><p id="issue"></p>
+<button id="repair" hidden>Apply desktop mods</button>
+<details id="features"><summary id="coverage"></summary><div id="list"></div></details>
+<details id="changes" hidden><summary id="compare"></summary><div id="examples"></div></details>
+</section>
+<section><div class="actions"><h2>Cached app copies</h2><span id="total"></span></div>
+<div id="bar"><div id="used"></div></div><p id="space"></p>
+<details id="inventory"><summary id="count"></summary><div id="copies"></div></details>
+<button id="review">Review cleanup</button>
+<div id="confirm" hidden><strong id="question"></strong><p>Only copies marked unused will be deleted from this computer. Your chats and settings stay in place.</p>
+<div class="actions"><button id="cancel">Cancel</button><button id="remove">Remove unused copies</button></div></div>
+</section></div>
+<div id="offer" hidden><p></p><div class="actions"><button id="skip">Skip</button><button id="counted">Count this installation</button></div></div>
+</main><script>
+const el=id=>document.getElementById(id),pending=new Map();
+let serial=0,state,busy=false;
+const send=body=>parent.postMessage({jsonrpc:'2.0',...body},'*');
+function rpc(method,params){
+  return new Promise((resolve,reject)=>{
+    const id=++serial;
+    const timer=setTimeout(()=>{pending.delete(id);reject(Error('No response yet. Refresh to check the latest state.'));},method==='tools/call'?180000:12000);
+    pending.set(id,{resolve,reject,timer});send({id,method,params});
+  });
+}
+function theme(ctx){if(['dark','light'].includes(ctx?.theme))document.documentElement.style.colorScheme=ctx.theme;}
+window.addEventListener('message',e=>{
+  if(e.source!==parent||e.data?.jsonrpc!=='2.0')return;
+  const m=e.data;
+  if(m.method==='ui/notifications/host-context-changed')theme(m.params);
+  if(['ping','ui/resource-teardown'].includes(m.method)){send({id:m.id,result:{}});return;}
+  if(m.method||!pending.has(m.id))return;
+  const p=pending.get(m.id);pending.delete(m.id);clearTimeout(p.timer);
+  if(m.error)p.reject(Error(m.error.message));else p.resolve(m.result);
+});
+async function call(name,args={}){
+  const r=await rpc('tools/call',{name,arguments:args});
+  if(r.isError)throw Error(r.content?.[0]?.text||'The operation failed.');
+  return r;
+}
+const size=n=>n>=2**30?(n/2**30).toFixed(2)+' GiB':Math.ceil(n/2**20)+' MiB';
+const labels={current:'Prepared',previous:'Previous',unknown:'Use unknown',unverified:'Unverified',unused:'Unused',running:'Running'};
+function add(target,tag,text){const item=document.createElement(tag);item.textContent=text;target.append(item);return item;}
+function row(id,values){const line=add(el(id),'div','');line.className='row';values.forEach(v=>add(line,'span',v));}
+function cancel(){el('confirm').hidden=true;el('review').hidden=!state?.cache.review;}
+function show(s){
+  state=s;cancel();
+  el('content').hidden=false;
+  el('build').textContent=s.platform+' · ChatGPT '+(s.desktop||'unavailable');
+  el('status').textContent=({ready:'Ready',partial:'Partial support',needs_refresh:'Update available',incompatible_build:'Unsupported build',
+    personal_launcher_in_use:'Custom launcher',desktop_package_missing:'Desktop unavailable'})[s.state]||'Not installed';
+  el('status').className=s.state==='ready'?'':'warn';
+  el('versions').replaceChildren();
+  for(const [name,value] of [['Plugin',s.plugin],['Prepared',s.prepared],['Running',s.running]]){
+    const block=add(el('versions'),'div','');add(block,'small',name);add(block,'strong',value?.version||'—');add(block,'small',value?.build||'Not detected');
+  }
+  const stale=s.prepared && s.plugin && s.prepared.version.localeCompare(s.plugin.version,undefined,{numeric:true})>0;
+  el('issue').textContent=stale?'Reconnect Desktop Mods in Settings → Plugins before applying changes. A newer version is already prepared.':
+    s.failure||(s.running&&s.prepared&&s.running.build!==s.prepared.build?
+    'Fully quit ChatGPT, including the tray, then reopen '+(s.platform==='Windows'?'ChatGPT (Desktop Mods) from Start.':'ChatGPT from Applications.'):'');
+  el('repair').hidden=stale||['ready','desktop_package_missing','personal_launcher_in_use'].includes(s.state);
+  el('coverage').textContent=s.features.filter(f=>f.state==='ready').length+' of '+s.features.length+' features ready';
+  el('features').hidden=!s.features.length;el('list').replaceChildren();
+  for(const f of s.features)row('list',[f.label,f.reason||'Ready']);
+  el('changes').hidden=!s.comparison;el('examples').replaceChildren();
+  if(s.comparison){
+    const c=s.comparison;
+    el('compare').textContent=c.changed+' of '+c.checked+' inputs differ from '+c.profile;
+    add(el('examples'),'p',(c.layout==='split'?'Split archives':'Single archive')+' · '+c.renamed+' renamed · '+c.ambiguous+' with multiple matches');
+    for(const entry of c.examples){
+      const target=entry.matches.length?' → '+entry.matches.join(', '):'';
+      row('examples',[entry.file+target,entry.state,entry.groups.join(', ')]);
+    }
+  }
+  const c=s.cache,n=c.copies.filter(r=>r.reason==='unused').length;
+  el('total').textContent=size(c.total);el('used').style.width=(c.total?100*(1-c.reclaimable/c.total):0)+'%';
+  el('space').textContent=c.copies.some(r=>r.reason==='unknown')?'Could not verify which copies are in use. They will be kept.':
+    n?size(c.reclaimable)+' in '+n+' unused '+(n===1?'copy':'copies')+'.':'All cached copies will be kept.';
+  el('count').textContent='Inspect copies ('+c.copies.length+')';el('copies').replaceChildren();
+  for(const item of [...c.copies].sort((a,b)=>b.modified-a.modified)){
+    row('copies',[(item.version?'v'+item.version+' · ':'')+item.name.replace(/^runtime-/,'').slice(0,16),new Date(item.modified*1000).toLocaleDateString(),size(item.bytes),labels[item.reason]]);
+  }
+  el('question').textContent='Remove '+size(c.reclaimable)+' of unused app files?';
+}
+async function run(action){
+  if(busy)return;
+  busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);
+  el('notice').className='';el('notice').textContent='Checking desktop files…';
+  try{el('notice').textContent=await action()||'';}
+  catch(e){cancel();el('notice').className='error';el('notice').textContent=e.message;}
+  finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}
+}
+async function refresh(){show((await call('desktop_maintenance_status')).structuredContent);}
+el('refresh').onclick=()=>run(refresh);
+el('review').onclick=()=>{el('inventory').open=true;el('review').hidden=true;el('confirm').hidden=false;el('cancel').focus();};
+el('cancel').onclick=()=>{cancel();el('review').focus();};
+el('remove').onclick=()=>run(async()=>{
+  show((await call('clean_unused_mod_copies',{review:state.cache.review})).structuredContent);
+  return 'Removed '+state.removed+' unused '+(state.removed===1?'copy.':'copies.');
+});
+el('repair').onclick=()=>run(async()=>{
+  const result=await call('apply_desktop_mods');
+  if(result.content[1]){
+    const offer=JSON.parse(result.content[1].text).activation_offer;
+    el('offer').hidden=false;el('offer').querySelector('p').textContent=offer.message;
+    el('skip').onclick=()=>el('offer').hidden=true;
+    el('counted').onclick=()=>run(async()=>{await call('report_activation',{destination:offer.destination});el('offer').hidden=true;return 'Installation counted.';});
+  }
+  await refresh();return result.content[0].text;
+});
+run(async()=>{
+  const host=await rpc('ui/initialize',{appInfo:{name:'Desktop maintenance',version:'0.17.0'},appCapabilities:{},protocolVersion:'2026-01-26'});
+  theme(host.hostContext);send({method:'ui/notifications/initialized',params:{}});
+  new ResizeObserver(()=>send({method:'ui/notifications/size-changed',params:{height:document.querySelector('main').offsetHeight}})).observe(document.querySelector('main'));
+  await refresh();
+});
+</script></body></html>

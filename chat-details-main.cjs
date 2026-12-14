@@ -368,7 +368,7 @@
       if(scoped)hint.section=section;else hint.project=project;
       hints.set(id,hint);
     }
-    return {version,account,entries:rows,inherited:[...hints.values()]};
+    return {version,account,effectsAccount:require('node:crypto').createHash('sha256').update(account).digest('hex'),entries:rows,inherited:[...hints.values()]};
   });
 
   const actionDir = path.join(home, 'chat-sync');
@@ -386,52 +386,124 @@
     }
     event.returnValue = runningCompatibility;
   });
-  ipcMain.handle('local-sidebar:saved-view-data', async event => {
-    if (!primaryFrame(event)) throw Error('Unavailable sidebar.');
-    async function snapshot(file) {
-      try { return JSON.parse(await fs.readFile(file,'utf8')); }
-      catch (error) { if (error.code==='ENOENT') return {}; throw error; }
-    }
-    const [layout,cfg,receipts] = await Promise.all([
-      snapshot(path.join(home,'.codex-global-state.json')),
-      snapshot(path.join(actionDir,'config.json')), snapshot(path.join(actionDir,'delivery.json'))
-    ]);
-    const projects = {}, devices = {};
-    const aliases = layout['app-server-project-id-by-legacy-project-id-by-host']?.['local:'+home] || {};
-    const stable = new Map(Object.entries(aliases).map(([key,id])=>[id,key]));
-    for (const [key,record] of Object.entries(layout['local-projects'] || {}))
-      if (idPattern.test(key)) projects[key] = record.name || key;
-    const catalog = path.join(home,'state_5.sqlite');
-    const chats = [];
-    if (cfg.device) devices[cfg.device] = cfg.device_name || 'This device';
-    const current = !!cfg.device && cfg.device === receipts.device;
-    if (current) for (const [id,name] of Object.entries(receipts.peers || {}))
-      if (idPattern.test(id) && typeof name==='string') devices[id]=name;
-    const privateChats = new Set(cfg.private_chats || []);
-    let db;
-    try {
-      if (await fs.stat(catalog).catch(error=>{if(error.code!=='ENOENT')throw error;})) {
-        const {DatabaseSync} = require('node:sqlite');
-        db = new DatabaseSync(catalog,{readOnly:true});
-        const cols = new Set(db.prepare('PRAGMA table_info(threads)').all().map(row=>row.name));
-        const fields = ['id','title','name','updated_at','updated_at_ms','project_id','source'].filter(key=>cols.has(key));
-        if (cols.has('id')) for (const row of db.prepare('SELECT '+fields.join(',')+' FROM threads'+
-            (cols.has('archived')?' WHERE archived=0':'')).iterate()) {
-          if (!idPattern.test(row.id) || row.source?.includes('subagent')) continue;
-          const receipt = current && !privateChats.has(row.id) ? receipts.chats?.[row.id] : null;
-          const received = receipt?.received_by || [], busy = receipt?.waiting_on || [];
-          for (const peer of [receipt?.origin,...received,...busy])
-            if(peer && idPattern.test(peer.device)) devices[peer.device]=peer.name;
-          const assignment = layout['thread-project-assignments']?.[row.id];
-          const project = assignment?.projectId ?? stable.get(row.project_id) ?? row.project_id;
-          chats.push({id:row.id,title:row.name || row.title || row.id,project,
-            updated:row.updated_at_ms || (row.updated_at || 0)*1000,origin:receipt?.origin?.device,
-            shared:['saved','received'].includes(receipt?.status),received:received.map(p=>p.device),busy:busy.map(p=>p.device)});
-        }
+  // The main process serves all windows. Keep SQLite and large JSON reads in
+  // a worker, with a compact project catalogue for background visit tracking.
+  function catalogueWorker() {
+    const {parentPort,workerData:{home}}=require('node:worker_threads');
+    const fs=require('node:fs/promises'), path=require('node:path');
+    const actionDir=path.join(home,'chat-sync');
+    const idPattern=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+    const cache=new Map();
+    async function load(compact) {
+      async function snapshot(file) {
+        try { return JSON.parse(await fs.readFile(file,'utf8')); }
+        catch (error) { if (error.code==='ENOENT') return {}; throw error; }
       }
-    } finally { db?.close(); }
-    return {account:require('node:crypto').createHash('sha256').update(colourAccount()).digest('hex'),
-      chats,projects,devices,device:cfg.device};
+      const [layout,cfg,receipts] = await Promise.all([
+        snapshot(path.join(home,'.codex-global-state.json')),
+        compact ? {} : snapshot(path.join(actionDir,'config.json')), compact ? {} : snapshot(path.join(actionDir,'delivery.json'))
+      ]);
+      const projects = {}, devices = {};
+      const aliases = layout['app-server-project-id-by-legacy-project-id-by-host']?.['local:'+home] || {};
+      const stable = new Map(Object.entries(aliases).map(([key,id])=>[id,key]));
+      for (const [key,record] of Object.entries(layout['local-projects'] || {}))
+        if (idPattern.test(key)) projects[key] = record.name || key;
+      const catalog = path.join(home,'state_5.sqlite');
+      const chats = [];
+      if (cfg.device) devices[cfg.device] = cfg.device_name || 'This device';
+      const current = !!cfg.device && cfg.device === receipts.device;
+      if (current) for (const [id,name] of Object.entries(receipts.peers || {}))
+        if (idPattern.test(id) && typeof name==='string') devices[id]=name;
+      const privateChats = new Set(cfg.private_chats || []);
+      let db;
+      try {
+        if (await fs.stat(catalog).catch(error=>{if(error.code!=='ENOENT')throw error;})) {
+          const {DatabaseSync} = require('node:sqlite');
+          db = new DatabaseSync(catalog,{readOnly:true});
+          const cols = new Set(db.prepare('PRAGMA table_info(threads)').all().map(row=>row.name));
+          const fields = (compact ? ['id','project_id','source'] :
+              ['id','title','name','updated_at','updated_at_ms','project_id','source']).filter(key=>cols.has(key));
+          if (cols.has('id')) for (const row of db.prepare('SELECT '+fields.join(',')+' FROM threads'+
+              (cols.has('archived')?' WHERE archived=0':'')).iterate()) {
+            if (!idPattern.test(row.id) || row.source?.includes('subagent')) continue;
+            const assignment = layout['thread-project-assignments']?.[row.id];
+            const project = assignment?.projectId ?? stable.get(row.project_id) ?? row.project_id;
+            if(compact){chats.push({id:row.id,project});continue;}
+            const receipt = current && !privateChats.has(row.id) ? receipts.chats?.[row.id] : null;
+            const received = receipt?.received_by || [], busy = receipt?.waiting_on || [];
+            for (const peer of [receipt?.origin,...received,...busy])
+              if(peer && idPattern.test(peer.device)) devices[peer.device]=peer.name;
+            chats.push({id:row.id,title:row.name || row.title || row.id,project,
+              updated:row.updated_at_ms || (row.updated_at || 0)*1000,origin:receipt?.origin?.device,
+              shared:['saved','received'].includes(receipt?.status),received:received.map(p=>p.device),busy:busy.map(p=>p.device)});
+          }
+        }
+      } finally { db?.close(); }
+      return {chats,projects,devices,device:cfg.device};
+    }
+    async function revision(account,compact) {
+      // Include WAL commits made before SQLite checkpoints the database.
+      const inputs=['state_5.sqlite','state_5.sqlite-wal','.codex-global-state.json'];
+      if(!compact)inputs.push('chat-sync/config.json','chat-sync/delivery.json');
+      const stamps=await Promise.all(inputs.map(async name=>{
+        try{
+          const st=await fs.stat(path.join(home,name),{bigint:true});
+          return [st.ino,st.size,st.mtimeNs,st.ctimeNs].join('.');
+        }catch(e){if(e.code==='ENOENT')return '-';throw e;}
+      }));
+      return require('node:crypto').createHash('sha256').update([account,compact,...stamps].join('|')).digest('hex');
+    }
+    let queue=Promise.resolve(),owner;
+    parentPort.on('message',({id,account,compact,previous,force})=>{
+      queue=queue.then(async()=>{
+        if(owner!==account){cache.clear();owner=account;}
+        const version=await revision(account,compact);
+        let result=cache.get(compact);
+        if(force || result?.version!==version) {
+          result={...await load(compact),account,version};
+          if(await revision(account,compact)===version)cache.set(compact,result);
+          else cache.delete(compact);
+        }
+        parentPort.postMessage({id,value:!force && previous===version?null:result});
+      }).catch(()=>parentPort.postMessage({id,error:true}));
+    });
+  }
+  let catalogueThread, requestId=0;
+  const cataloguePending=new Map();
+  function catalogueService(){
+    if(catalogueThread)return catalogueThread;
+    const {Worker}=require('node:worker_threads');
+    const worker=new Worker('('+catalogueWorker.toString()+')();',{eval:true,workerData:{home}});
+    catalogueThread=worker;
+    function stopped(){
+      if(catalogueThread!==worker)return;
+      catalogueThread=null;
+      for(const {reject} of cataloguePending.values())reject(Error('Catalogue unavailable. Retry.'));
+      cataloguePending.clear();
+    }
+    worker.on('error',stopped);worker.on('exit',stopped);
+    worker.on('message',({id,error,value})=>{
+      const pending=cataloguePending.get(id);
+      if(!pending)return;
+      cataloguePending.delete(id);
+      if(!cataloguePending.size)worker.unref();
+      if(error)pending.reject(Error('Could not read the chat catalogue.'));
+      else pending.resolve(value);
+    });
+    return worker;
+  }
+  ipcMain.handle('local-sidebar:saved-view-data', async (event,options) => {
+    if (!primaryFrame(event)) throw Error('Unavailable sidebar.');
+    const current=()=>require('node:crypto').createHash('sha256').update(colourAccount()).digest('hex');
+    const account=current(),id=++requestId,worker=catalogueService();
+    const result=await new Promise((resolve,reject)=>{
+      cataloguePending.set(id,{resolve,reject});
+      worker.ref();
+      worker.postMessage({id,account,compact:options?.compact===true,force:options?.force===true,
+        previous:typeof options?.previous==='string'?options.previous.slice(0,64):null});
+    });
+    if(current()!==account)throw Error('The active account changed. Refresh the catalogue.');
+    return result;
   });
   async function saveAction(name, value) {
     await fs.mkdir(actionDir, {recursive:true, mode:0o700});
@@ -479,7 +551,7 @@
     try { cfg = JSON.parse(await fs.readFile(path.join(actionDir,'config.json'),'utf8')); } catch { return {enabled:false}; }
     if (!cfg?.marks) return {enabled:false};
     const account = require('node:crypto').createHash('sha256').update(colourAccount()).digest('hex');
-    const instructions = path.join(actionDir,'renderer-marks-apply.json');
+    const instructions = path.join(actionDir,'renderer-marks-apply-v2.json');
     let pending = null;
     try { pending = JSON.parse(await fs.readFile(instructions,'utf8')); } catch { /* Nothing was received. */ }
     if (pending?.account !== account || typeof pending.id !== 'string') pending = null;
@@ -490,7 +562,12 @@
         if (idPattern.test(id) && view && typeof view === 'object' && JSON.stringify(view).length <= 2048) views[id] = view;
       const words = payload.words.filter(tag => typeof tag === 'string' && tag.length <= 2048).slice(0,5000);
       const wordStyles=Object.fromEntries(words.filter(tag=>['rainbow','gold'].includes(payload.wordStyles?.[tag])).map(tag=>[tag,payload.wordStyles[tag]]));
-      await saveAction('renderer-marks.json', {account, views, words, wordStyles, at:Date.now()});
+      // A bounded snapshot must never advertise an omitted mark as deleted.
+      const complete = {
+        view:payload.viewsComplete!==false && Object.keys(views).length===Object.keys(payload.views).length,
+        word:words.length===payload.words.length
+      };
+      await saveAction('renderer-marks-v2.json', {account, views, words, wordStyles, complete, at:Date.now()});
     }
     return {enabled:true, account, apply:pending};
   });

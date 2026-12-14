@@ -4,11 +4,11 @@ const path = require('node:path');
 const os = require('node:os');
 const {randomUUID} = require('node:crypto');
 const {DatabaseSync} = require('node:sqlite');
-const {chromium} = require('/usr/lib/chatgpt/resources/cua_node/lib/node_modules/playwright-core');
+const {launchBrowser} = require('./browser.cjs');
 
 (async()=>{
   const dir = await fs.mkdtemp(path.join(os.tmpdir(),'saved-sidebar-views-'));
-  const browser = await chromium.launch({channel:'chrome',chromiumSandbox:true});
+  const browser = await launchBrowser();
   const [work,home,project,native] = Array.from({length:4},()=>randomUUID());
   try {
     const state = path.join(dir,'chat-sync');
@@ -45,6 +45,15 @@ const {chromium} = require('/usr/lib/chatgpt/resources/cua_node/lib/node_modules
       if(id==='local-sidebar:saved-view-data') read=fn;
     }}}:require(key),{env:{CODEX_HOME:dir}});
     await assert.rejects(()=>read({...event,senderFrame:{}}));
+    const [full,compact]=await Promise.all([read(event),read(event,{compact:true})]);
+    assert.equal(full.chats.length,compact.chats.length);
+    assert.ok(full.chats[0].title && !('title' in compact.chats[0]));
+    assert.equal(await read(event,{previous:compact.version,compact:true}),null);
+    assert.ok((await read(event,{previous:compact.version,compact:true,force:true})).chats);
+    const changed=new DatabaseSync(path.join(dir,'state_5.sqlite'));
+    changed.exec("PRAGMA journal_mode=WAL; UPDATE threads SET name='Modified' WHERE name='Delivered'");
+    assert.ok((await read(event,{previous:full.version})).chats.some(row=>row.title==='Modified'));
+    changed.exec("UPDATE threads SET name='Delivered' WHERE name='Modified'");changed.close();
     const page = await browser.newPage();
     await page.route('http://localhost/',route=>route.fulfill({contentType:'text/html',body:'<aside data-app-action-sidebar-scroll><div>Projects</div></aside>'}));
     await page.goto('http://localhost/');

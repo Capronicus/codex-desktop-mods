@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import activation
+import maintenance
 
 ROOT = Path(__file__).resolve().parent
 MANIFEST = json.loads((ROOT / 'plugin.json').read_text(encoding='utf-8'))
@@ -20,6 +21,17 @@ def tool(name, title, description, read_only=False, destructive=False):
 
 
 TOOLS = [
+    {**tool('open_mod_maintenance', 'Desktop maintenance',
+            'Review versions, feature readiness, cache usage and unused desktop copies.', read_only=True),
+     '_meta': {'ui': {'resourceUri': maintenance.URI}, 'openai/ui': {'entrypoints': [{'type': 'global'}]}}},
+    {**tool('desktop_maintenance_status', 'Refresh desktop maintenance',
+            'Refresh the local cache preview and build information.', read_only=True),
+     '_meta': {'ui': {'visibility': ['app']}}},
+    {**tool('clean_unused_mod_copies', 'Remove reviewed copies',
+            'Remove only the verified unused runtime copies in the confirmed preview.', destructive=True),
+     'inputSchema': {'type': 'object', 'properties': {'review': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}},
+                     'required': ['review'], 'additionalProperties': False},
+     '_meta': {'ui': {'visibility': ['app']}}},
     tool('desktop_mods_status', 'Check desktop mods',
          'Read the installed desktop build, menu launcher and mod state.', read_only=True),
     tool('apply_desktop_mods', 'Apply desktop mods',
@@ -42,10 +54,16 @@ def dispatch(method, params):
     if method == 'initialize':
         version = params.get('protocolVersion')
         return {'protocolVersion': version if version in VERSIONS else VERSIONS[0],
-                'capabilities': {'tools': {}},
+                'capabilities': {'tools': {}, 'resources': {}},
                 'serverInfo': {'name': MANIFEST['name'], 'version': MANIFEST['version']}}
     if method == 'ping':
         return {}
+    if method == 'resources/list':
+        return {'resources': [{'uri': maintenance.URI, 'name': 'Desktop maintenance', 'mimeType': maintenance.MIME}]}
+    if method == 'resources/templates/list':
+        return {'resourceTemplates': []}
+    if method == 'resources/read' and params.get('uri') == maintenance.URI:
+        return {'contents': [maintenance.resource()]}
     if method == 'tools/list':
         return {'tools': TOOLS}
     if method != 'tools/call':
@@ -54,12 +72,20 @@ def dispatch(method, params):
     if name not in [entry['name'] for entry in TOOLS]:
         raise RpcError(-32602, 'Unknown tool')
     args = params.get('arguments', {})
-    if name == 'report_activation':
+    if name == 'clean_unused_mod_copies':
+        if not isinstance(args, dict) or set(args) != {'review'} or not isinstance(args['review'], str):
+            raise RpcError(-32602, 'Review the unused copies first.')
+    elif name == 'report_activation':
         if not isinstance(args, dict) or set(args) != {'destination'} or not isinstance(args['destination'], str):
             raise RpcError(-32602, 'Expected the confirmed counter destination')
     elif args != {}:
         raise RpcError(-32602, 'This tool accepts no arguments')
     try:
+        if name in ('open_mod_maintenance', 'desktop_maintenance_status', 'clean_unused_mod_copies'):
+            removed = maintenance.cleanup(args['review']) if name == 'clean_unused_mod_copies' else 0
+            status = maintenance.snapshot()
+            status['removed'] = removed
+            return {'content': [{'type': 'text', 'text': 'Desktop maintenance'}], 'structuredContent': status}
         if name in ('activation_status', 'report_activation'):
             choice = activation.status() if name == 'activation_status' else activation.report(args['destination'])
             return {'content': [{'type': 'text', 'text': json.dumps(choice)}]}
@@ -76,8 +102,10 @@ def dispatch(method, params):
             result = json.dumps(manager.status())
         elif name == 'apply_desktop_mods':
             result = manager.apply()
-        else:
+        elif name == 'remove_desktop_mods':
             result = manager.remove()
+        else:
+            raise RpcError(-32602, 'Unknown desktop action')
         content = [{'type': 'text', 'text': result}]
         if name == 'apply_desktop_mods':
             invitation = activation.offer()

@@ -58,33 +58,8 @@ def status():
 
 
 def cache_in_use():
-    """Check the app and its helpers, including sandboxed renderers with hidden exe links."""
-    cache = mod.CACHE.resolve()
-    try:
-        for proc in Path('/proc').iterdir():
-            if not proc.name.isdecimal():
-                continue
-            try:
-                if proc.stat().st_uid != os.getuid():
-                    continue
-                try:
-                    exe = (proc / 'exe').readlink()
-                except PermissionError:
-                    if (proc / 'comm').read_text().strip().casefold() != 'chatgpt':
-                        continue
-                    with (proc / 'cmdline').open('rb') as stream:
-                        first = stream.read(4096).split(b'\0', 1)[0]
-                    # Chromium can overwrite argv[0] with its full command line.
-                    if not first.startswith(b'/') or first.startswith(os.fsencode(cache) + b'/'):
-                        return True
-                    continue
-                if cache in exe.parents:
-                    return True
-            except (FileNotFoundError, ProcessLookupError):
-                continue
-    except OSError:
-        return True
-    return False
+    busy = mod.runtime_cache.linux_busy(mod.CACHE)
+    return busy is None or bool(busy)
 
 
 def apply():

@@ -50,7 +50,13 @@ async function main() {
     assert.ok(page,'Native renderer');
     page.setDefaultTimeout(20000);
     await page.locator('[data-app-action-sidebar-project-label="Linux QA"]').first().waitFor();
-    await page.locator('#csc-saved-views').waitFor();
+    const views=page.locator('#csc-saved-views');
+    await views.waitFor();
+    await views.locator('summary').click();
+    await views.locator('select').first().waitFor();
+    await views.getByRole('button',{name:'Desktop maintenance…'}).waitFor();
+    await views.locator('summary').click();
+    console.log('PASS native saved views worker and maintenance entry.');
     const report=await page.evaluate(()=>window.localChatDetails.compatibility);
     assert.equal(report.state,'ready');
     assert.equal(report.features.filter(f=>f.state==='ready').length,27);

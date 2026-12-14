@@ -31,7 +31,14 @@ def install_and_check_servers(cli, home):
             assert not panel.get("isError") and panel["content"][0]["text"] == "Mod Controls"
             ui = app.call("mcpServer/resource/read", {**params, "uri": meta["ui"]["resourceUri"]})
             assert "Desktop appearance" in ui["contents"][0]["text"]
-            print("Fresh marketplace installation served Mod Controls and discovered Desktop Mods.")
+            maintenance = servers["desktop-mods"]["tools"]["open_mod_maintenance"]
+            assert {"type": "global"} in maintenance["_meta"]["openai/ui"]["entrypoints"]
+            params["server"] = "desktop-mods"
+            view = app.call("mcpServer/tool/call", {**params, "tool": maintenance["name"], "arguments": {}})
+            assert not view.get("isError") and "cache" in view["structuredContent"]
+            ui = app.call("mcpServer/resource/read", {**params, "uri": maintenance["_meta"]["ui"]["resourceUri"]})
+            assert "Review cleanup" in ui["contents"][0]["text"]
+            print("Fresh marketplace installation served Mod Controls and Desktop maintenance.")
         finally:
             app.close()
 

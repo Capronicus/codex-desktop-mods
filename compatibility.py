@@ -14,7 +14,9 @@ def installed_archive():
         package = windows_mods.package()
         if not package:
             raise ValueError('Install the Windows ChatGPT desktop app with Codex from the Microsoft Store.')
-        return package[0] / windows_mods.ASAR, package[1], None, None
+        key = windows_mods.revision(*package, windows_mods.tool_version())
+        failure = windows_mods.failure(windows_mods.data_dir(), key) or {}
+        return package[0] / windows_mods.ASAR, package[1], failure.get('reason'), None
     if not sys.platform.startswith('linux'):
         raise ValueError('Codex Desktop Mods supports Windows and Linux.')
     import manager

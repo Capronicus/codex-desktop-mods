@@ -49,7 +49,8 @@ def main():
     assert not (incomplete / 'partial-install').exists()
     runtime = mods.runtime(*pkg, mods.data_dir())
     exe = runtime / mods.EXE
-    with (runtime / mods.ASAR).open('rb') as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as archive:
+    renderer = mods.WEBVIEW if (runtime / mods.WEBVIEW).is_file() else mods.ASAR
+    with (runtime / renderer).open('rb') as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as archive:
         assert archive.find(b'{id:"mod-controls",icon:') >= 0, 'Missing floating pet menu action'
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, offline_model() as model_port:
         profile = Path(tmp) / 'profile'

@@ -1,21 +1,23 @@
 // With marks sync on in Mod Controls, saved views and text animations follow this account
 // to other desktops. The main process decides whether anything leaves this window.
 function installMarksSync(api) {
-  const viewPrefix = 'codex.mods.saved-view.v1/', wordPrefix = 'codex.mods.animated-words.v1/';
+  const viewPrefix = 'codex.mods.saved-view.v1/', wordPrefix = 'codex.mods.animated-words.v2/';
   let account = null, applied = null, busy = false, timer = 0;
   function snapshot() {
+    const wordsScope=wordPrefix+account+'/';
+    let viewsComplete=true;
     const scope = viewPrefix + account + '/', views = {}, words = [], wordStyles={};
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       if (key.startsWith(scope)) {
-        try { views[key.slice(scope.length)] = JSON.parse(localStorage.getItem(key)); } catch { /* Not a saved view. */ }
-      } else if (key.startsWith(wordPrefix)){
-        const tag=key.slice(wordPrefix.length),effect=localStorage.getItem(key);
+        try { views[key.slice(scope.length)] = JSON.parse(localStorage.getItem(key)); } catch { viewsComplete=false; }
+      } else if (key.startsWith(wordsScope)){
+        const tag=key.slice(wordsScope.length),effect=localStorage.getItem(key);
         words.push(tag);
         if(['gold','rainbow'].includes(effect))wordStyles[tag]=effect;
       }
     }
-    return {account, views, words, wordStyles};
+    return {account, views, words, wordStyles, viewsComplete};
   }
   function schedule(delay) { if (!timer) timer = setTimeout(exchange, delay); }
   async function exchange() {
@@ -27,10 +29,14 @@ function installMarksSync(api) {
       if (!reply?.enabled) return;
       const changed = account !== reply.account;
       account = reply.account;
+      if(changed){
+        applied=null;
+        window.dispatchEvent(new CustomEvent('csc-effects-account',{detail:account}));
+      }
       const received = reply.apply;
       if (received && received.id !== applied) {
         const target = key => key.startsWith('view/') ? viewPrefix + account + '/' + key.slice(5)
-          : key.startsWith('word/') ? wordPrefix + key.slice(5) : null;
+          : key.startsWith('word/') ? wordPrefix + account + '/' + key.slice(5) : null;
         for (const [key,value] of Object.entries(received.set || {}))
           if (target(key)) localStorage.setItem(target(key), key.startsWith('view/') ? JSON.stringify(value) : (['rainbow','gold'].includes(value)?value:'1'));
         for (const key of received.remove || []) if (target(key)) localStorage.removeItem(target(key));
@@ -71,6 +77,7 @@ function installSidebarViews() {
       window.dispatchEvent(new Event('csc-open-history-search')), sidebarTools);
     search.title = 'Search local messages (Ctrl+K)';
   }
+  if (api.openMaintenance) control('Desktop maintenance…', () => api.openMaintenance(), menu);
   if (api.compatibility) control('Feature compatibility…', () =>
     showDesktopCompatibility(api.compatibility), menu);
   if (api.featureStates?.activity_sort === 'ready') {
@@ -200,7 +207,7 @@ function installSidebarViews() {
         }
       });
     }
-    control('Refresh',refresh);
+    control('Refresh',()=>refresh(true));
     const count = document.createElement('div');
     count.setAttribute('role','status');
     const list = document.createElement('ol');
@@ -237,19 +244,19 @@ function installSidebarViews() {
     filter.oninput = show;
     show();
   }
-  async function refresh() {
+  async function refresh(force=false) {
     if (!viewsAvailable) return;
     const generation = ++request;
     try {
-      const next = await api.savedViewData();
-      if (generation!==request || !panel.open) return;
+      const next = await api.savedViewData({force, previous:data?.version});
+      if (generation!==request || !panel.open || !next) return;
       if (active && !active.startsWith(prefix+next.account+'/')) active = '';
       data = next;
       render();
     } catch {
       if (generation!==request) return;
       body.textContent = 'Could not read local chats. ';
-      control('Retry',refresh);
+      control('Retry',()=>refresh(true));
     }
   }
   panel.ontoggle = ()=>{

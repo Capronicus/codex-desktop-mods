@@ -9,6 +9,17 @@ Unofficial mods for the Windows and Linux ChatGPT desktop apps with Codex. They 
 
 The Windows patch includes renderer checks for the x64 Microsoft Store package `OpenAI.Codex 26.1117.4957.0` and supports the earlier `26.1103.4239.0` package. Tested with Linux desktop builds `26.1027.51404`, `26.1029.61003`, `26.1103.31037`, `26.1103.32239`, `26.1103.60933`, `26.1117.41037`, `26.1120.50957`, `26.1201.41126` and `26.1209.41427` installed at `/usr/lib/chatgpt`. The visual mods install together. For chat history across computers, install **Codex Chat Sync** separately from the same marketplace.
 
+## Desktop maintenance in 0.17.0
+
+Open **Saved views → Desktop maintenance…** or choose **Desktop maintenance** from the plugin. Compare the plugin, prepared and running versions. After applying a change, fully quit ChatGPT including the tray, then reopen it from the applications menu on Linux or **ChatGPT (Desktop Mods)** on Windows.
+
+- **Review cleanup** lists each cached copy, its size and why it will be kept or removed. **Remove unused copies** checks the preview again. The current and previous copies, running copies and anything whose use cannot be verified stay in place. Sizes are logical file sizes and actual disk space recovered can differ. The Linux launcher retries deferred housekeeping on a later launch. Legacy Linux copies require explicit cleanup.
+- The sidebar indexes visible fork rows once per redraw. A background worker shares the local chat catalogue across windows, checks for database and layout changes and returns a smaller project lookup for visit tracking. **Refresh** forces a fresh read.
+- The Windows launcher checks all required archives, including a separate webview when present. It remembers an unsupported package until the app or patch changes. **Apply desktop mods** retries the check. The original Start shortcut remains available.
+- On an unrecognised build, run `python3 maintenance.py` or `py -3 maintenance.py` on Windows to compare archive metadata with the closest reviewed profile. This command is read-only. The patch still requires each feature’s compatibility checks to pass.
+
+For optional saved view and animation sync, update **Desktop Mods** and **Chat Sync** together to 0.17.0 or later on each desktop. Text animations are now account-specific. Older local selections have no account label. When signed in to the right account, right-click a message and choose **Text effect rules… → Import older text animations…** only if all the older marks are yours. Skipping import leaves them stored locally.
+
 ## Install from Plugin Explorer
 
 1. Open **Plugins → Add → Add marketplace**, choose the repository option and enter `https://github.com/Capronicus/codex-desktop-mods`.

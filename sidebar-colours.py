@@ -13,11 +13,14 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
+
 
 SOURCE = Path(__file__).resolve().parent
 if str(SOURCE) not in sys.path:
     sys.path.insert(0, str(SOURCE))
 from mod_assets import asset_text
+import runtime_cache
 
 SYSTEM = Path('/usr/lib/chatgpt')
 ARCHIVE = SYSTEM / 'resources/app.asar'
@@ -29,7 +32,7 @@ STOCK_DESKTOP = Path('/usr/share/applications/chatgpt.desktop')
 MARKER = 'X-Codex-Sidebar-Colours=true'
 ASSET = 'app-primary-f921a74f3eba.js'
 ORIGINAL_HASH = '43c553113064956188f435bd0ce433aa46dad054aeb8e9919c2495b0482182a0'
-MOD_FILES = ('sidebar-colours.py', 'asar.py', 'sidebar-colours.js', 'chat-details-main.cjs',
+MOD_FILES = ('sidebar-colours.py', 'runtime_cache.py', 'asar.py', 'sidebar-colours.js', 'chat-details-main.cjs',
              'chat-details-preload.cjs', 'chat-details.js', 'chat-details-cloud.js',
              'renderer_updates.py', 'renderer-modules.json', 'chat-layout.js', 'sidebar-nesting.js', 'chat-word-animation.js', 'sidebar-views.js',
              'renderer_1209_rows.py', 'renderer_1209_projects.py', 'renderer_1209_messages.py',
@@ -285,7 +288,7 @@ def build_info():
     for name in MOD_FILES:
         source.update(name.encode() + b'\0')
         source.update((SOURCE / name).read_bytes().replace(b'\r\n', b'\n'))
-    return {'version': '0.16.2', 'build': source.hexdigest()[:12]}
+    return {'version': '0.17.0', 'build': source.hexdigest()[:12]}
 
 
 def add_cached_report(result, manifest):
@@ -335,43 +338,53 @@ def runtime_for(before):
     return target
 
 
-def prune_runtimes(keep):
-    # A desktop process may still be using an older cache after a package update.
-    # Only consider directories created by this generation of the launcher.
-    # An interrupted rebuild leaves its staging directory. Builds hold the launcher lock,
-    # so any staging directory seen here is finished with.
+def cache_entries(measure=True):
+    state = read_state('runtime.json')
+    target = Path(state.get('path') or '')
+    current = target.name if target.parent == CACHE else None
+    return runtime_cache.inspect_cache(CACHE, current, state.get('previous'),
+                                       runtime_cache.linux_busy(CACHE), SYSTEM, measure)
+
+
+def prune_runtimes():
+    # Interrupted staging directories are only visible here under the launch lock.
     for stale in CACHE.glob('tmp*'):
         if re.fullmatch(r'tmp[0-9a-z_]{8}', stale.name) and stale.is_dir() and not stale.is_symlink():
             shutil.rmtree(stale, ignore_errors=True)
-    candidates = {p for p in CACHE.glob('runtime-*-tmp*')
-                  if re.fullmatch(r'runtime-[0-9a-f]{16}-tmp[0-9a-z_]+', p.name)
-                  and p.is_dir() and not p.is_symlink() and p not in keep}
-    if not candidates:
-        return
+    rows = cache_entries(measure=False)
+    for row in rows:
+        # Legacy directories require explicit review in Desktop maintenance.
+        if row['reason'] == 'unused' and '-tmp' in row['name']:
+            shutil.rmtree(CACHE / row['name'], ignore_errors=True)
+    retry = INSTALL / 'cleanup.pending'
+    if any(row['reason'] in ('unknown', 'running') or
+           (row['reason'] == 'unused' and '-tmp' in row['name'] and (CACHE / row['name']).exists())
+           for row in rows):
+        retry.touch()
+    else:
+        retry.unlink(missing_ok=True)
+
+
+def try_prune(on_launch=False):
+    # A busy copy or a permission issue should never prevent startup.
     try:
-        for process in Path('/proc').iterdir():
-            if not process.name.isdecimal():
-                continue
-            try:
-                if process.stat().st_uid == os.getuid():
-                    candidates.discard((process / 'exe').readlink().parent)
-            except FileNotFoundError:
-                continue
-            except PermissionError:
-                # Some Linux hosts hide process paths. Leave caches available.
-                return
+        if on_launch and time.time() - (INSTALL / 'cleanup.pending').stat().st_mtime < 3600:
+            return
+        prune_runtimes()
     except OSError:
-        return
-    for path in candidates:
-        shutil.rmtree(path, ignore_errors=True)
+        pass
 
 
-def save_runtime(target, before):
-    previous = read_state('runtime.json').get('path')
+def save_runtime(target, before, prune=True):
+    old = read_state('runtime.json')
+    prior = Path(old.get('path') or '')
+    previous = old.get('previous') if prior == target else prior.name if prior.parent == CACHE else None
     atomic_write(INSTALL / 'build-ready.json', (target / 'resources/codex-mod-build.json').read_bytes())
-    atomic_write(INSTALL / 'runtime.json', json.dumps({'path': str(target), 'system': before}).encode())
+    atomic_write(INSTALL / 'runtime.json', json.dumps({'path': str(target), 'system': before,
+                                                       'previous': previous}).encode())
     (INSTALL / 'unsupported.json').unlink(missing_ok=True)
-    prune_runtimes({target, Path(previous) if isinstance(previous, str) else None})
+    if prune:
+        try_prune()
 
 
 def install():
@@ -384,7 +397,7 @@ def install():
     for name in MOD_FILES:
         if (SOURCE / name).resolve() != (INSTALL / name).resolve():
             atomic_write(INSTALL / name, (SOURCE / name).read_bytes())
-    save_runtime(target, before)
+    save_runtime(target, before, prune=False)
     DESKTOP.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(DESKTOP, desktop.encode())
     print('Installed. Fully quit ChatGPT, then open ChatGPT from the applications menu.')
@@ -424,6 +437,7 @@ def launch_runtime():
         target = Path(meta['path'])
         if (target.parent == CACHE and target.name.startswith('runtime-' + revision_for(before) + '-')
                 and valid_runtime(target)):
+            try_prune(on_launch=True)
             return target
     revision = revision_for(before)
     previous = read_state('unsupported.json')

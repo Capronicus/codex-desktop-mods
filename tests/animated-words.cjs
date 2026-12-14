@@ -1,11 +1,12 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const {chromium} = require('/usr/lib/chatgpt/resources/cua_node/lib/node_modules/playwright-core');
+const {launchBrowser} = require('./browser.cjs');
 
 async function run() {
-  const browser = await chromium.launch({channel:'chrome', chromiumSandbox:true});
+  const browser = await launchBrowser();
   try {
     const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
     const markup = '<div data-turn-key="first"><span hidden data-csc-origin-thread="t" data-csc-reply-turn="r" data-csc-reply-role="turn"></span>' +
       '<div data-user-message-bubble>again <b>again</b> please</div><div data-response-annotation-target="answer">again please</div></div>' +
       '<div data-chatgpt-selection-conversation-id="conversation" data-chatgpt-selection-message-id="cloud">again please</div>';
@@ -14,7 +15,7 @@ async function run() {
     async function init() {
       for (const f of ['chat-word-animation.js','sidebar-colours.js']) await page.addScriptTag({path:path.join(__dirname,'..',f)});
       await page.evaluate(()=>{
-        window.localChatDetails={listenActions(){}};
+        window.localChatDetails={effectsAccount:'a'.repeat(64),listenActions(){}};
         window.electronBridge={showContextMenu(items){window.lastMenu=items;return {id:'animate'};}};
         installChatActions();
       });
@@ -55,8 +56,32 @@ async function run() {
     }
     assert.equal(await page.evaluate(()=>localStorage.length),0);
     await toggle('b',user,0,7);
+    // A v1 mark belongs to no account until its owner confirms the import.
+    await page.evaluate(()=>{
+      const key=Object.keys(localStorage).find(k=>k.startsWith('codex.mods.animated-words.v2/'));
+      localStorage.setItem('codex.mods.animated-words.v1/'+key.split('/').slice(2).join('/'),localStorage.getItem(key));
+      localStorage.removeItem(key);
+      window.dispatchEvent(new StorageEvent('storage',{key:null}));
+    });
+    assert.deepEqual(await marked(),[]);
+    const switchTo=letter=>page.evaluate(l=>window.dispatchEvent(new CustomEvent('csc-effects-account',{detail:l.repeat(64)})),letter);
+    await page.evaluate(()=>cscWordAnimations().manageRules());
+    const older=page.getByRole('button',{name:'Import older text animations…'});
+    page.once('dialog',d=>d.dismiss());
+    await older.click();
+    assert.deepEqual(await marked(),[]);
+    page.once('dialog',d=>d.accept());
+    await older.click();
+    await page.locator('#csc-phrase-rules').waitFor({state:'detached'});
+    assert.deepEqual(await marked(),[['again please','B']]);
+    await switchTo('b');
+    assert.deepEqual(await marked(),[]);
+    await switchTo('a');
+    assert.deepEqual(await marked(),[['again please','B']]);
     const bookmark=await page.evaluate(()=>{
       const engine=cscWordAnimations(), target=document.querySelector('b');
+      // The import dialog moved focus. Select the same text again for the bookmark.
+      getSelection().setBaseAndExtent(target.firstChild,0,target.parentElement.lastChild,7);
       const mark=engine.bookmark(target,engine.capture(target));
       getSelection().removeAllRanges();
       target.replaceWith(target.cloneNode(true));

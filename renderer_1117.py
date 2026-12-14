@@ -1,5 +1,6 @@
 """Per-feature hooks for the reviewed 26.1117 Linux and Microsoft Store renderers."""
 import hashlib
+import importlib
 import json
 import re
 
@@ -15,7 +16,12 @@ WINDOWS_HEADER_DIGEST = 'be42dbc4ce8d22052ca312c1ce4e96dbf4053bf3c662558fb3233b6
 LINUX_1120_HEADER_DIGEST = 'c5d68b9ea6cf91b30a48c90b924ba2beace3d363c4fbd51f92df143ec49eefc5'
 LINUX_1201_HEADER_DIGEST = 'e1fc402ce7715808019fce558753059c69552d11b1d76b79d1c81ef942e5528c'
 LINUX_1209_HEADER_DIGEST = '487da2a9b69e48aa21e5e6d301bb27192678f7c1e0b75484ae5d231d063e5c58'
-SPLIT_BUILDS = (LINUX_1201_HEADER_DIGEST, LINUX_1209_HEADER_DIGEST)
+# Only these pinned hashes can select a split adapter. Similar filenames
+# are useful diagnostics but cannot select a patch.
+SPLIT_BUILDS = {
+    LINUX_1201_HEADER_DIGEST: ('1201', '134139.5b191c4331.js'),
+    LINUX_1209_HEADER_DIGEST: ('1209', None),  # Menu shares the primary row.
+}
 REVIEWED_BUILDS = (HEADER_DIGEST, WINDOWS_HEADER_DIGEST, LINUX_1120_HEADER_DIGEST, *SPLIT_BUILDS)
 CHAT_MENU = '364303.547a896ba2.js'
 ADAPTERS = (renderer_1117_rows, renderer_1117_projects, renderer_1117_messages)
@@ -173,26 +179,18 @@ def plan(tree, read, source, header_digest):
         proof['files'].update(linux['files'])
         proof['loader_code'].update(linux['loader_code'])
         paths.update(linux['paths'])
-    if header_digest == LINUX_1201_HEADER_DIGEST:
-        import renderer_1201_rows as rows
-        import renderer_1201_projects as projects
-        import renderer_1201_messages as messages
-        import renderer_1201_activity as activity
-        chat_menu_chunk = '134139.5b191c4331.js'
-        inputs = 'renderer-1201-inputs.json'
-    if header_digest == LINUX_1209_HEADER_DIGEST:
-        import renderer_1209_rows as rows
-        import renderer_1209_projects as projects
-        import renderer_1209_messages as messages
-        import renderer_1209_activity as activity
-        chat_menu_chunk, menu_transform = rows.ROW, rows.chat_menu
-        inputs = 'renderer-1209-inputs.json'
     if header_digest in SPLIT_BUILDS:
-        proof = json.loads((source / inputs).read_text(encoding='utf-8'))
+        build, chat_menu_chunk = SPLIT_BUILDS[header_digest]
+        rows, projects, messages, activity = (
+            importlib.import_module(f'renderer_{build}_{part}')
+            for part in ('rows', 'projects', 'messages', 'activity'))
+        if chat_menu_chunk is None:
+            chat_menu_chunk, menu_transform = rows.ROW, rows.chat_menu
+        proof = json.loads((source / f'renderer-{build}-inputs.json').read_text(encoding='utf-8'))
         if proof['header_sha256'] != header_digest:
             raise ValueError('The split-archive Linux renderer proof does not match the desktop build')
     row_chunks = [rows.ROW, rows.ENTRIES]
-    if header_digest == LINUX_1209_HEADER_DIGEST:
+    if hasattr(rows, 'SECOND_ROW'):
         row_chunks.append(rows.SECOND_ROW)
     for reviewed_path in proof['loader_code']:
         prefix = reviewed_path.split('.')[0]
@@ -294,7 +292,7 @@ def plan(tree, read, source, header_digest):
 
     bridge = [('desktop/'+name, lambda text, mod=mod: text+'\n'+asset_text(source, mod))
               for name, mod in [('early-bootstrap.js','chat-details-main.cjs'),('preload.js','chat-details-preload.cjs')]]
-    if header_digest == LINUX_1209_HEADER_DIGEST:
+    if hasattr(messages, 'connect_links'):
         bridge.append(('async/' + activity.METRICS, messages.connect_links))
     group('desktop_bridge', requirements=('bridge',), edits=bridge)
     pet_assets = {name.split('-spritesheet-')[0]:'/assets/'+name for name in proof['requirements']['pet_art']}

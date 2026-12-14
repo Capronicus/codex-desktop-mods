@@ -31,6 +31,8 @@ function createSidebarColours({preferencesReady, getPreference, setPreference, p
       const snapshot = await bridge(mode, entries, version);
       if (snapshot) {
         if(activeAccount!==snapshot.account && dialog?.open)dialog.close();
+        if(snapshot.effectsAccount && activeAccount!==snapshot.account)
+          window.dispatchEvent(new CustomEvent('csc-effects-account',{detail:snapshot.effectsAccount}));
         activeAccount=snapshot.account;
         version = snapshot.version;
         stored = new Map(snapshot.entries);
@@ -614,12 +616,20 @@ function installForkLines() {
     const nextLists = new Set(branch ? rows.map(groupOf).filter(Boolean) : []);
     for (const list of lists) if (!nextLists.has(list)) { sizes.unobserve(list); lists.delete(list); }
     for (const list of nextLists) if (!lists.has(list)) { sizes.observe(list); lists.add(list); }
+    // A chat can also be in Recents and Pinned. Index once, then match the
+    // host and list before choosing the closest visible copy.
+    const byId = new Map();
+    for (const row of rows) {
+      const id = row.getAttribute(attr);
+      if (!byId.has(id)) byId.set(id, []);
+      byId.get(id).push(row);
+    }
     const segments = [];
     for (const child of rows) {
       const parentId = parentOf(child);
       if (!parentId || !child.clientHeight) continue;
       const a = child.getBoundingClientRect();
-      const choices = rows.filter(row => row !== child && row.getAttribute(attr) === parentId
+      const choices = (byId.get(parentId) || []).filter(row => row !== child
         && row.dataset.cscForkHost === child.dataset.cscForkHost && groupOf(row) === groupOf(child) && row.clientHeight);
       // Prefer the nearest copy when a chat appears in more than one list.
       choices.sort((x,y) => Math.abs(x.getBoundingClientRect().top-a.top) - Math.abs(y.getBoundingClientRect().top-a.top));

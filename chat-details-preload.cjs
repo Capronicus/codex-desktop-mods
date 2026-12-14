@@ -20,6 +20,7 @@
     sidebarProjectKeys: groups.projectKeys,
     effectsAccount: groups.effectsAccount,
     onOpenLink: handler => { openLink = handler; },
+    openMaintenance: () => openLink('codex://mcp-app/codex-desktop-mods@capronicus-desktop-mods/open_mod_maintenance'),
     openModControls: async context => {
       if (context) await ipcRenderer.invoke('local-chat-actions:context', context);
       return openLink('codex://mcp-app/chat-sync@capronicus-desktop-mods/open_mod_controls');
@@ -34,7 +35,7 @@
     },
     saveReading: cursor => ipcRenderer.invoke('local-chat-actions:reading',cursor),
     savePerformance: report => ipcRenderer.invoke('local-chat-actions:performance', report),
-    savedViewData: () => ipcRenderer.invoke('local-sidebar:saved-view-data'),
+    savedViewData: options => ipcRenderer.invoke('local-sidebar:saved-view-data',options),
     marks: payload => ipcRenderer.invoke('local-marks:exchange', payload),
     delivery: ids => ipcRenderer.invoke('local-chat-sync:delivery', ids),
     colourMembers: (kind,id) => ipcRenderer.invoke('local-sidebar-colours:members',kind,id),

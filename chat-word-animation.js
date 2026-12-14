@@ -2,7 +2,9 @@
 function cscWordAnimations() {
   if(window.__cscWordEffects)return window.__cscWordEffects;
   if (!window.CSS?.highlights || typeof Highlight === 'undefined') return null;
-  const prefix = 'codex.mods.animated-words.v1/';
+  const legacy = 'codex.mods.animated-words.v1/';
+  let account = window.localChatDetails?.effectsAccount || 'local';
+  let prefix = 'codex.mods.animated-words.v2/'+account+'/';
   const annotation = '[data-response-annotation-target]';
   const bubble = '[data-user-message-bubble]';
   const markdown = '[data-markdown-text-style="assistant-message"]';
@@ -15,7 +17,8 @@ function cscWordAnimations() {
   const effects = new Map([['csc-words', new Highlight()]]);
   for(const [name,stops] of Object.entries(palettes))
     stops.forEach((_,i)=>effects.set('csc-'+name+i,new Highlight()));
-  const rulesKey='codex.mods.phrase-rules.v1/'+(window.localChatDetails?.effectsAccount||'local'), validEffects=['pulse',...Object.keys(palettes)];
+  let rulesKey='codex.mods.phrase-rules.v1/'+account;
+  const validEffects=['pulse',...Object.keys(palettes)];
   let rules=[];
   function readRules(){
     try{return JSON.parse(localStorage.getItem(rulesKey)||'[]').filter(r=>typeof r?.phrase==='string' &&
@@ -74,9 +77,11 @@ function cscWordAnimations() {
       offset += node.length;
     }
     if (!text.trim() || text !== range.toString()) return;
+    const capturedAccount = account;
     const tag = JSON.stringify([msg.key, start, end, signature(text)]);
     const overlaps = [...(saved.get(msg.key)?.entries() || [])].filter(([, m]) => m.start < end && m.end > start);
     return {tag, excerpt:text, label:overlaps.length ? 'Remove text animation' : 'Animate selected text', apply(effect) {
+      if(account!==capturedAccount)return;
       if(effect && !validEffects.includes(effect))return;
       for (const [id] of overlaps) {localStorage.removeItem(prefix + id); forget(id);}
       if (effect || !overlaps.length) {localStorage.setItem(prefix + tag, effect==='pulse'||!effect?'1':effect); remember(tag);}
@@ -275,8 +280,28 @@ function cscWordAnimations() {
       if(items.length>=100){status.textContent='Remove a rule before adding another.';return;}
       persist([...items,{phrase,effect:select.value}]);input.value='';status.textContent='Rule saved.';
     }),list,status,button('Close',()=>dialog.close()));
+    // v1 marks have no owner. Only an explicit import can assign them to this account.
+    const old=Object.keys(localStorage).filter(key=>key.startsWith(legacy));
+    if(old.length)dialog.append(button('Import older text animations…',()=>{
+      if(!confirm('Import '+old.length+' unassigned animations into this account? Only continue if all these marks are yours. They can sync to other desktops.'))return;
+      for(const key of old){
+        const value=localStorage.getItem(key),next=prefix+key.slice(legacy.length);
+        if(!value)continue;
+        if(!localStorage.getItem(next))localStorage.setItem(next,value);
+        if(localStorage.getItem(next)===value)localStorage.removeItem(key);
+      }
+      load();dialog.close();
+    }));
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);draw();dialog.showModal();input.focus();
   }
+  window.addEventListener('csc-effects-account',event=>{
+    if(!/^[a-f0-9]{64}$/.test(event.detail)||event.detail===account)return;
+    document.getElementById('csc-phrase-rules')?.close();
+    account=event.detail;
+    prefix='codex.mods.animated-words.v2/'+account+'/';
+    rulesKey='codex.mods.phrase-rules.v1/'+account;
+    load();
+  });
   window.addEventListener('storage', event => {if (!event.key || event.key===rulesKey || event.key.startsWith(prefix)) load();});
   load();
   document.addEventListener('click',event=>{

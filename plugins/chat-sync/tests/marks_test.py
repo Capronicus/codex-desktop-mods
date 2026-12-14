@@ -38,8 +38,9 @@ class SharedMarks(unittest.TestCase):
         with patch.multiple(sync, HOME=home, STATE=home / "chat-sync", CONFIG=home / "chat-sync/config.json"):
             yield {"device": self.devices[name], "folder": str(self.root)}, home / "chat-sync"
 
-    def window(self, state, views, words):
-        sync.atomic(state / "renderer-marks.json", sync.encode({"account": self.account, "views": views, "words": words}))
+    def window(self, state, views, words, complete=None):
+        sync.atomic(state / "renderer-marks-v2.json", sync.encode({"account": self.account, "views": views, "words": words,
+                                                    "complete": complete or {"view": True, "word": True}}))
 
     def test_marks_travel_and_deletions_stay_deleted(self):
         mark = bookmark("Design note")
@@ -56,18 +57,18 @@ class SharedMarks(unittest.TestCase):
             # Without a window snapshot only bookmarks are applied. Nothing is treated as deleted.
             marks.exchange(cfg, self.vault)
             self.assertEqual(sync.read_json(bookmarks.location()), {mark["id"]: mark})
-            self.assertFalse((state / "renderer-marks-apply.json").exists())
+            self.assertFalse((state / "renderer-marks-apply-v2.json").exists())
             self.window(state, {}, [])
             received = marks.exchange(cfg, self.vault)
             self.assertEqual(received["waiting_for_desktop"], 2)
-            todo = sync.read_json(state / "renderer-marks-apply.json")
+            todo = sync.read_json(state / "renderer-marks-apply-v2.json")
             self.assertEqual((todo["set"], todo["remove"]), ({"view/" + view_id: view, "word/" + word: 1}, []))
             # The same instructions are offered until the window reports the result.
             marks.exchange(cfg, self.vault)
-            self.assertEqual(sync.read_json(state / "renderer-marks-apply.json")["id"], todo["id"])
+            self.assertEqual(sync.read_json(state / "renderer-marks-apply-v2.json")["id"], todo["id"])
             self.window(state, {view_id: view}, [word])
             self.assertEqual(marks.exchange(cfg, self.vault)["waiting_for_desktop"], 0)
-            self.assertFalse((state / "renderer-marks-apply.json").exists())
+            self.assertFalse((state / "renderer-marks-apply-v2.json").exists())
             rows = sync.read_json(self.vault / "marks-v1" / self.account / (cfg["device"] + ".json"))["rows"]
             self.assertTrue(all(row[1] == self.devices["home"] for row in rows.values()))
 
@@ -79,12 +80,38 @@ class SharedMarks(unittest.TestCase):
         with self.on("home") as (cfg, state):
             result = marks.exchange(cfg, self.vault)
             self.assertEqual(sync.read_json(bookmarks.location())[mark["id"]]["label"], "Renamed")
-            self.assertEqual(sync.read_json(state / "renderer-marks-apply.json")["remove"], ["word/" + word])
+            self.assertEqual(sync.read_json(state / "renderer-marks-apply-v2.json")["remove"], ["word/" + word])
             # Its window still shows the animation. That must not bring the deleted row back.
             again = marks.exchange(cfg, self.vault)
             self.assertEqual((result["animations"], again["animations"], again["waiting_for_desktop"]), (0, 0, 1))
             self.window(state, {view_id: view}, [])
             self.assertEqual(marks.exchange(cfg, self.vault)["waiting_for_desktop"], 0)
+
+    def test_incomplete_snapshot_preserves_rows_and_previous_observation(self):
+        view_id = str(uuid4())
+        view = {"name": "Keep", "project": "", "origin": "", "age": "", "waiting": ""}
+        word = json.dumps([json.dumps(["cloud", "message"]), 3, 9, "1a2b"])
+        with self.on("home") as (cfg, state):
+            self.window(state, {view_id: view}, [word])
+            marks.exchange(cfg, self.vault)
+            self.window(state, {}, [], {"view": False, "word": False})
+            paused = marks.exchange(cfg, self.vault)
+            self.assertEqual((paused["views"], paused["animations"]), (1, 1))
+            self.window(state, {}, [], {"view": True, "word": False})
+            partial = marks.exchange(cfg, self.vault)
+            self.assertEqual((partial["views"], partial["animations"]), (0, 1))
+            self.window(state, {}, [])
+            self.assertEqual(marks.exchange(cfg, self.vault)["animations"], 0)
+
+    def test_legacy_animation_is_restored_on_first_scoped_snapshot(self):
+        word = json.dumps([json.dumps(["cloud", "message"]), 3, 9, "1a2b"])
+        with self.on("home") as (cfg, state):
+            path = state / ("marks-" + self.account[:16] + ".json")
+            sync.atomic(path, sync.encode({"rows": {"word/" + word: [1, cfg["device"], 1]},
+                                           "seen": {"word/" + word: 1}}))
+            self.window(state, {}, [])
+            result = marks.exchange(cfg, self.vault)
+            self.assertEqual((result["animations"], result["waiting_for_desktop"]), (1, 1))
 
     def test_unacceptable_rows_are_ignored(self):
         good = bookmark("Kept")

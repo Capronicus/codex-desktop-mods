@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "codex-desktop-mods",
-  "version": "0.16.2",
+  "version": "0.17.0",
   "description": "Manage the Codex Desktop Mods patch for the Windows and Linux ChatGPT desktop apps.",
   "author": {
     "name": "Capronicus"
@@ -12,10 +12,11 @@
       "interface": {
         "displayName": "Codex Desktop Mods",
         "shortDescription": "Windows and Linux desktop mods",
-        "longDescription": "Manage sidebar colours for sections, projects and chats, branch connectors, wider chats, the pet dock, message timestamps and token usage on the Windows and Linux desktop apps.",
+        "longDescription": "Manage sidebar colours, wider chats, the pet dock, timestamps and token usage on Windows and Linux. Check feature compatibility and review cached copies in Desktop maintenance.",
         "developerName": "Capronicus",
         "category": "Developer Tools",
         "capabilities": [
+          "Interactive",
           "Read",
           "Write"
         ],

@@ -1,5 +1,7 @@
 # Codex Chat Sync
 
+**Upgrading to 0.17.0** — Update Desktop Mods and Chat Sync on each computer before syncing saved views and text animations. This release keeps animations separate by account. To claim older, unassigned local marks, right-click a message and choose **Text effect rules… → Import older text animations…**. Only import when every older mark belongs to the current account. A missing, malformed or incomplete snapshot pauses that kind of mark. This includes snapshots with more than 500 saved views or 5,000 animations. The last complete state stays intact and bookmarks can continue syncing.
+
 This local desktop plugin exchanges Codex chat histories through a folder on each computer. Nextcloud, OneDrive and Google Drive can provide the transport through their desktop clients. Choose the same **private, available-offline** folder on each device. It contains prompts, replies, tool calls and saved tool output in readable, compressed form.
 
 ## Try it

@@ -176,7 +176,8 @@ def set_exchange_option(option, enabled):
         if option == "settings" and not enabled:
             (STATE / "settings-preview.json").unlink(missing_ok=True)
         if option == "marks" and not enabled:
-            for name in ("renderer-marks.json", "renderer-marks-apply.json"):
+            for name in ("renderer-marks.json", "renderer-marks-apply.json",
+                         "renderer-marks-v2.json", "renderer-marks-apply-v2.json"):
                 (STATE / name).unlink(missing_ok=True)
         if option in ("sidebar", "order","tree") and not enabled:
             queue = STATE / "sidebar-layout-pending.json"

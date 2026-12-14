@@ -26,14 +26,16 @@ function installProjectInsights() {
     const now=Date.now(), prior=Number.isSafeInteger(previous) && previous>0 && previous<=now;
     const state={since:prior?previous:now,first:!prior};visits.set(id,state);writeVisit(id,now);return state;
   }
-  async function catalogue(force=false){
-    if(!force && catalog && Date.now()-loadedAt<30000)return catalog;
-    if(!catalogRequest)catalogRequest=api.savedViewData().then(data=>{
+  async function catalogue(force=false,compact=false){
+    if(catalogRequest)await catalogRequest;
+    if(!force && catalog && (compact || !catalog.compact) && Date.now()-loadedAt<30000)return catalog;
+    if(!catalogRequest)catalogRequest=api.savedViewData({compact,force,previous:catalog?.version}).then(data=>{
+      if(!data && catalog){loadedAt=Date.now();return catalog;}
       if(catalog && data.account!==catalog.account){visits.clear();if(dialog?.open)dialog.close();}
       const chats=new Map(data.chats.map(row=>[row.id,row]));
       const names=new Map(Object.entries(data.projects||{}));
       for(const row of data.chats)if(projectID(row.project) && !names.has(row.project))names.set(row.project,row.project);
-      catalog={account:data.account,chats,names};loadedAt=Date.now();return catalog;
+      catalog={account:data.account,chats,names,compact,version:data.version};loadedAt=Date.now();return catalog;
     }).finally(()=>{catalogRequest=null;});
     return catalogRequest;
   }
@@ -68,7 +70,7 @@ function installProjectInsights() {
   }
   async function track(){
     if(!catchupOn||document.hidden)return;
-    try{await catalogue();reconcile();}catch{/* Explicit refresh shows catalogue errors. */}
+    try{await catalogue(false,!dialog?.open);reconcile();}catch{/* Explicit refresh shows catalogue errors. */}
   }
   function queueTrack(){clearTimeout(trackTimer);trackTimer=setTimeout(track,180);}
   function leave(){for(const id of visits.keys())writeVisit(id,Date.now());visits.clear();}

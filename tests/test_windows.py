@@ -100,6 +100,75 @@ class WindowsModsTests(unittest.TestCase):
         self.assertFalse(first.exists())
         self.assertTrue(second.exists())
 
+    def test_split_revision_and_stale_cached_outputs(self):
+        archive(self.app / mods.WEBVIEW, 'webview')
+        with patch.object(mods.patcher, 'patch_archive', side_effect=lambda dest, **kw: archive(dest, 'patched')), \
+             patch.object(mods, 'running_copy', return_value=False), patch.object(mods, 'data_dir', return_value=self.cache), \
+             patch.object(mods, 'package', return_value=(self.app, '1')), patch.object(mods, 'shortcut_kind', return_value='mod'):
+            first = mods.runtime(self.app, '1', self.cache)
+            archive(self.app / mods.WEBVIEW, 'webview two')
+            second = mods.runtime(self.app, '1', self.cache)
+            self.assertNotEqual(first, second)
+            self.assertEqual(mods.status()['patch_state'], 'ready')
+            (second / mods.WEBVIEW).unlink()
+            self.assertEqual(mods.status()['patch_state'], 'needs_refresh')
+            mods.runtime(self.app, '1', self.cache)
+            self.assertTrue((second / mods.WEBVIEW).is_file())
+            (second / '.complete').write_text('wrong')
+            self.assertEqual(mods.status()['patch_state'], 'needs_refresh')
+
+    def test_upgrade_preserves_previous_and_skips_running_copies(self):
+        with patch.object(mods.patcher, 'patch_archive', side_effect=lambda dest, **kw: archive(dest, 'patched')):
+            first, second = [mods.runtime(self.app, str(i), self.cache) for i in range(2)]
+            mods.save_ready(self.cache, second)
+            with patch.object(mods, 'running_copy', return_value=False):
+                mods.prune_unused(self.cache, second)
+            self.assertTrue(first.is_dir())
+            third = mods.runtime(self.app, '3', self.cache)
+            mods.save_ready(self.cache, third)
+            mods.save_ready(self.cache, third)
+            with patch.object(mods, 'powershell', return_value=first.name) as query:
+                self.assertEqual({row['reason'] for row in mods.cache_entries(self.cache)},
+                                 {'current', 'previous', 'running'})
+                query.assert_called_once()
+            with patch.object(mods, 'powershell', return_value='?'):
+                self.assertIn('unknown', [row['reason'] for row in mods.cache_entries(self.cache)])
+
+    def test_webview_update_during_copy_does_not_publish(self):
+        archive(self.app / mods.WEBVIEW, 'webview')
+        def change(dest, **kw):
+            archive(dest, 'patched')
+            archive(self.app / mods.WEBVIEW, 'changed while building')
+        with patch.object(mods.patcher, 'patch_archive', side_effect=change):
+            with self.assertRaisesRegex(ValueError, 'updated ChatGPT'):
+                mods.runtime(self.app, '1', self.cache)
+        self.assertFalse(list((self.cache / 'runtimes').glob('*/.complete')))
+
+    def test_only_unsupported_builds_are_remembered_before_the_copy(self):
+        from renderer_1117 import UnsupportedBuild
+        problem = UnsupportedBuild({'features': [{'reason': 'fixture'}]})
+        with patch.object(mods.patcher, 'patch_archive', side_effect=problem) as build, \
+             patch.object(mods.shutil, 'copytree') as copy:
+            for retry in (False, False, True):
+                with self.assertRaisesRegex(ValueError, 'fixture'):
+                    mods.runtime(self.app, '1', self.cache, retry=retry)
+            self.assertEqual(build.call_count, 2)
+            copy.assert_not_called()
+        with patch.object(mods.patcher, 'patch_archive', side_effect=OSError('busy')) as build:
+            for _ in range(2):
+                with self.assertRaisesRegex(OSError, 'busy'):
+                    mods.runtime(self.app, '2', self.cache)
+            self.assertEqual(build.call_count, 2)
+
+    def test_remove_forgets_prepared_build_even_on_deferred_cleanup(self):
+        from contextlib import nullcontext
+        self.cache.mkdir()
+        (self.cache / 'build-ready.json').write_text('{}')
+        with patch.object(mods, 'locked', return_value=nullcontext(self.cache)), \
+             patch.object(mods, 'shortcut_kind', return_value='stock'), patch.object(mods, 'prune', return_value=False):
+            mods.remove()
+            self.assertFalse((self.cache / 'build-ready.json').exists())
+
     def test_interrupted_staging_is_removed(self):
         stale = self.cache / 'runtimes' / 'tmpabcd1234' / 'app'
         stale.mkdir(parents=True)
@@ -157,12 +226,15 @@ class WindowsModsTests(unittest.TestCase):
         with patch.object(mods, 'locked') as locked, patch.object(mods, 'package', return_value=(self.app, '1')), \
              patch.object(mods, 'runtime', side_effect=lambda *a: self.cache / 'runtimes' / 'x') as build, \
              patch.object(mods, 'with_progress', side_effect=lambda task: calls.append('progress') or task()), \
-             patch.object(mods, 'prune_unused'), patch.object(mods, 'start_packaged') as start:
+             patch.object(mods, 'prune_unused'), patch.object(mods, 'save_ready'), patch.object(mods, 'start_packaged') as start:
             locked.return_value.__enter__.return_value = self.cache
             mods.launch()
             complete = self.cache / 'runtimes' / mods.revision(self.app, '1', mods.tool_version()) / '.complete'
             complete.parent.mkdir(parents=True)
-            complete.touch()
+            complete.write_text(complete.parent.name)
+            (complete.parent / 'resources').mkdir()
+            for name in (mods.EXE, mods.ASAR, mods.MANIFEST):
+                (complete.parent / name).write_bytes(b'fixture')
             mods.launch()
         self.assertEqual((calls, build.call_count, start.call_count), (['progress'], 2, 2))
 

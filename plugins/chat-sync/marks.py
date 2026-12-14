@@ -69,17 +69,30 @@ def observe(account, links):
         if value:
             current["bookmark/" + ident] = value
     kinds = {"bookmark"}
-    shown = sync.read_json(sync.STATE / "renderer-marks.json", {})
+    shown = sync.read_json(sync.STATE / "renderer-marks-v2.json", {})
     if isinstance(shown, dict) and shown.get("account") == account:
-        kinds.update(("view", "word"))
-        for ident, view in (shown.get("views") or {}).items():
-            value = clean("view/" + ident, view)
-            if value:
-                # Each desktop has its own project IDs. Shared rows name the linked project.
-                current["view/" + ident] = {**value, "project": value["project"] and links.wire(value["project"])}
-        for tag in shown.get("words") or []:
-            if isinstance(tag, str) and clean("word/" + tag, 1):
-                current["word/" + tag] = clean("word/"+tag, (shown.get("wordStyles") or {}).get(tag,1)) or 1
+        complete = shown.get("complete", {})
+        views, words, styles = shown.get("views"), shown.get("words"), shown.get("wordStyles", {})
+        if isinstance(complete, dict) and complete.get("view") is True and isinstance(views, dict):
+            batch = {}
+            for ident, view in views.items():
+                value = clean("view/" + ident, view)
+                if not value:
+                    break
+                batch["view/" + ident] = {**value, "project": value["project"] and links.wire(value["project"])}
+            else:
+                kinds.add("view")
+                current.update(batch)
+        if (isinstance(complete, dict) and complete.get("word") is True
+                and isinstance(words, list) and isinstance(styles, dict)):
+            batch = {}
+            for tag in words:
+                if not isinstance(tag, str) or not clean("word/" + tag, 1):
+                    break
+                batch["word/" + tag] = clean("word/" + tag, styles.get(tag, 1)) or 1
+            else:
+                kinds.add("word")
+                current.update(batch)
     return current, kinds
 
 
@@ -93,6 +106,12 @@ def exchange(cfg, vault):
         rows, seen = state.get("rows", {}), state.get("seen", {})
         links = projects.Links(cfg, vault, projects.local_projects(sync.HOME))
         current, kinds = observe(account, links)
+        # Legacy animations were stored without account IDs. On first contact
+        # restore this account's synced rows instead of treating absent keys as deletions.
+        scoped = state.get("scoped_words", False)
+        if "word" in kinds and not scoped:
+            seen = {k: v for k, v in seen.items() if not k.startswith("word/")}
+            scoped = True
         clock = 1 + max((row[0] for row in rows.values()), default=0)
         for key in current.keys() | seen.keys():
             if key.partition("/")[0] not in kinds:
@@ -139,11 +158,11 @@ def exchange(cfg, vault):
         # The window applies its own storage. Until its next snapshot shows the result,
         # the same instructions are offered again.
         waiting = 0
-        instructions = sync.STATE / "renderer-marks-apply.json"
-        if "view" in kinds:
+        instructions = sync.STATE / "renderer-marks-apply-v2.json"
+        if kinds.intersection(("view", "word")):
             put, drop = {}, []
             for key, row in rows.items():
-                if key.partition("/")[0] not in ("view", "word") or current.get(key) == row[2]:
+                if key.partition("/")[0] not in kinds - {"bookmark"} or current.get(key) == row[2]:
                     continue
                 if row[2] is None:
                     drop.append(key)
@@ -164,7 +183,7 @@ def exchange(cfg, vault):
             value = clean("bookmark/" + ident, mark)
             if value:
                 observed["bookmark/" + ident] = value
-        delivery.save(state_path, {"rows": rows, "seen": observed})
+        delivery.save(state_path, {"rows": rows, "seen": observed, "scoped_words": scoped})
         delivery.save(directory / (device + ".json"), {"v": 1, "rows": rows})
         live = [key.partition("/")[0] for key, row in rows.items() if row[2] is not None]
         return {"bookmarks": live.count("bookmark"), "views": live.count("view"), "animations": live.count("word"),
