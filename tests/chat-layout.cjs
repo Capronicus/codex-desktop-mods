@@ -50,6 +50,15 @@ async function run() {
     await page.waitForFunction(() => !window.petPosition && !document.querySelector('[data-csc-wide-chat]'));
     await page.setViewportSize({width:1900, height:900});
     await page.waitForFunction(() => window.petPosition);
+    // The summary panel on 26.1215 can occupy a separate column.
+    await page.locator('main').evaluate(n => {
+      n.style.width = '1299px';
+      n.querySelector('aside').style.right = '-301px';
+    });
+    await page.waitForFunction(() => window.petPosition &&
+      window.petPosition.left + 80 <= document.querySelector('main').getBoundingClientRect().right);
+    const resizedChat = await rect('article');
+    assert.ok((await pet()).left > resizedChat.x + resizedChat.width);
     await page.locator('main').evaluate(n => n.remove());
     await page.waitForFunction(() => !window.petPosition);
     await page.evaluate(() => window.stopTracking());

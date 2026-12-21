@@ -82,7 +82,10 @@ function cscTrackChat(place, animate) {
     const panel = card?.getBoundingClientRect();
     const hasPanel = panel?.width > 0 && panel.left > bounds.left + bounds.width / 2;
     if (visuals.wideChat !== false && body.width >= 945) {
-      const end = hasPanel ? panel.left - 12 : bounds.right - (visuals.petDock === false ? 0 : 106);
+      // A neighbouring summary pane can start outside the chat. The dock
+      // still needs its own space inside the chat in that layout.
+      const dockEdge = bounds.right - (visuals.petDock === false ? 0 : 106);
+      const end = hasPanel ? Math.min(panel.left - 12, dockEdge) : dockEdge;
       const reserve = Math.max(0, Math.ceil(body.right - end));
       const width = Math.floor(Math.min(1152, body.width - reserve - 24));
       if (width >= 768) {

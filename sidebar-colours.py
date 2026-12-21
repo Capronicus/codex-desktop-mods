@@ -35,6 +35,8 @@ ORIGINAL_HASH = '43c553113064956188f435bd0ce433aa46dad054aeb8e9919c2495b0482182a
 MOD_FILES = ('sidebar-colours.py', 'runtime_cache.py', 'asar.py', 'sidebar-colours.js', 'chat-details-main.cjs',
              'chat-details-preload.cjs', 'chat-details.js', 'chat-details-cloud.js',
              'renderer_updates.py', 'renderer-modules.json', 'chat-layout.js', 'sidebar-nesting.js', 'chat-word-animation.js', 'sidebar-views.js',
+             'renderer_1215_rows.py', 'renderer_1215_projects.py', 'renderer_1215_messages.py',
+             'renderer_1215_activity.py', 'renderer-1215-inputs.json',
              'renderer_1209_rows.py', 'renderer_1209_projects.py', 'renderer_1209_messages.py',
              'renderer_1209_activity.py', 'renderer-1209-inputs.json',
              'renderer_1201_rows.py', 'renderer_1201_projects.py', 'renderer_1201_messages.py',

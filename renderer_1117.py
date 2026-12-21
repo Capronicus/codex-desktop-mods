@@ -16,10 +16,12 @@ WINDOWS_HEADER_DIGEST = 'be42dbc4ce8d22052ca312c1ce4e96dbf4053bf3c662558fb3233b6
 LINUX_1120_HEADER_DIGEST = 'c5d68b9ea6cf91b30a48c90b924ba2beace3d363c4fbd51f92df143ec49eefc5'
 LINUX_1201_HEADER_DIGEST = 'e1fc402ce7715808019fce558753059c69552d11b1d76b79d1c81ef942e5528c'
 LINUX_1209_HEADER_DIGEST = '487da2a9b69e48aa21e5e6d301bb27192678f7c1e0b75484ae5d231d063e5c58'
+LINUX_1215_HEADER_DIGEST = '5f440ecf3424f7012d7f55dd0a67006c9008ccb372515d727f53b20836daf63a'
 # Only these pinned hashes can select a split adapter. Similar filenames
 # are useful diagnostics but cannot select a patch.
 SPLIT_BUILDS = {
     LINUX_1201_HEADER_DIGEST: ('1201', '134139.5b191c4331.js'),
+    LINUX_1215_HEADER_DIGEST: ('1215', None),
     LINUX_1209_HEADER_DIGEST: ('1209', None),  # Menu shares the primary row.
 }
 REVIEWED_BUILDS = (HEADER_DIGEST, WINDOWS_HEADER_DIGEST, LINUX_1120_HEADER_DIGEST, *SPLIT_BUILDS)
@@ -189,7 +191,8 @@ def plan(tree, read, source, header_digest):
         proof = json.loads((source / f'renderer-{build}-inputs.json').read_text(encoding='utf-8'))
         if proof['header_sha256'] != header_digest:
             raise ValueError('The split-archive Linux renderer proof does not match the desktop build')
-    row_chunks = [rows.ROW, rows.ENTRIES]
+    # Recent builds combine the primary row and its entries in one chunk.
+    row_chunks = list(dict.fromkeys((rows.ROW, rows.ENTRIES)))
     if hasattr(rows, 'SECOND_ROW'):
         row_chunks.append(rows.SECOND_ROW)
     for reviewed_path in proof['loader_code']:
