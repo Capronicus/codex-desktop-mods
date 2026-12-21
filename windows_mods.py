@@ -30,7 +30,9 @@ MANIFEST = ASAR.with_name('codex-mod-build.json')
 REV = re.compile(r'[0-9a-f]{64}')
 STAGING = re.compile(r'tmp[0-9a-z_]{8}')
 # Electron stores the ASAR header hash in the INTEGRITY/ELECTRONASAR PE resource.
-INTEGRITY = re.compile(rb'\[\{"file":"resources\\\\app\.asar","alg":"SHA256","value":"([0-9a-fA-F]{64})"\}\]')
+INTEGRITY = re.compile(
+    rb'\[\{"file":"resources\\\\app\.asar","alg":"SHA256","value":"([0-9a-fA-F]{64})"\}'
+    rb'(?:,\{"file":"resources\\\\webview\.asar","alg":"SHA256","value":"([0-9a-fA-F]{64})"\})?\]')
 
 
 def data_dir():
@@ -77,18 +79,22 @@ def asar_hash(archive):
     return hashlib.sha256(header).hexdigest()
 
 
-def set_integrity(exe, original, replacement):
+def set_integrity(exe, app, stage):
+    """Check all original archive bindings before changing the private copy."""
     image = exe.read_bytes()
     if image[:2] != b'MZ':
         raise ValueError('Unrecognised Windows executable.')
     matches = list(INTEGRITY.finditer(image))
-    if len(matches) != 1 or matches[0][1].decode().lower() != original:
-        raise ValueError('The installed executable and original app archive do not match.')
-    start = matches[0].start(1)
-    # Fixed-length replacement keeps the resource table and integrity checks intact.
+    files = archives(app)
+    expected = [asar_hash(app / name) for name in files]
+    if len(matches) != 1 or [h.decode().lower() for h in matches[0].groups() if h] != expected:
+        raise ValueError('The installed executable and original app archives do not match.')
+    replacements = [asar_hash(stage / name) for name in files]
+    # Fixed-length replacement keeps both resource offsets and integrity checks intact.
     with exe.open('r+b') as dst:
-        dst.seek(start)
-        dst.write(replacement.encode('ascii'))
+        for index, digest in enumerate(replacements, 1):
+            dst.seek(matches[0].start(index))
+            dst.write(digest.encode('ascii'))
 
 
 def tool_version():
@@ -188,9 +194,9 @@ def runtime(app, version, root, retry=False):
         shutil.copytree(app, stage, copy_function=shutil.copyfile, ignore=skip, dirs_exist_ok=True)
         (stage / 'resources/codex-mod-build.json').write_text(
             json.dumps({**patcher.build_info(), 'compatibility': report}), encoding='utf-8')
-        set_integrity(stage / EXE, asar_hash(original), asar_hash(stage / ASAR))
         if key != revision(app, version, tool_version()):
             raise ValueError('Windows updated ChatGPT during installation. Retry the operation.')
+        set_integrity(stage / EXE, app, stage)
         (stage / '.complete').write_text(key, encoding='ascii')
         if not complete(app, stage, key):
             raise ValueError('The staged desktop copy is incomplete.')

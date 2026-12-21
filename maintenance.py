@@ -34,7 +34,7 @@ def label(doc):
 
 def comparison(archive):
     """Compare header fingerprints for diagnostics only. Never feed these guesses to the patcher."""
-    from renderer_1117 import HEADER_DIGEST, SPLIT_BUILDS
+    from renderer_1117 import HEADER_DIGEST, SPLIT_BUILDS, split_inputs
     files = archive.tree['files']
     web = files['webview']['files']
     assets = web['assets']['files']
@@ -57,8 +57,9 @@ def comparison(archive):
 
     base = inputs('1117')
     best = None
-    for build in ('1117', '1117-windows', '1120', *(v[0] for v in SPLIT_BUILDS.values())):
-        profile = inputs(build)
+    split = [build for build, _ in SPLIT_BUILDS.values()]
+    for build in ('1117', '1117-windows', '1120', *split):
+        profile = split_inputs(ROOT, build) if build in split else inputs(build)
         if not profile:
             continue
         paths = profile.get('paths', {})

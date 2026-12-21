@@ -1,4 +1,5 @@
-"""Project and ChatGPT sidebar hooks for Linux desktop 26.1215.41732."""
+"""Project and ChatGPT sidebar hooks for desktop 26.1215.41732."""
+from renderer_1215_rows import sidebar_header
 from renderer_updates import swap
 
 SIDEBAR = '542412.5cddeb7b56.js'
@@ -23,7 +24,7 @@ def local_projects(text):
     text = swap(text, 'actions:p,icon:h,label:l}),m[20]=l',
                 'actions:p,icon:h,label:(0,a.jsx)("span",{"data-csc-project-label":"",'
                 'children:l})}),m[20]=l')
-    text = menu_helper(text, 'jvWi:(function(e,t,n){')
+    text = menu_helper(text, sidebar_header(text))
     edit = ('{id:"edit-project",menuShortcut:"E",icon:eB.qy,message:uQ[`${r}Settings`],'
             'selectAfterClose:!0,onSelect:e.onEdit},')
     return swap(text, edit, edit + 'cscMenu().menuItem("project",g.projectId),'

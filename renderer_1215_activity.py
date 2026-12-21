@@ -1,4 +1,5 @@
 """Activity ordering and pending requests for the 26.1215 native sidebar."""
+from renderer_1215_rows import sidebar_header
 from renderer_updates import swap
 
 METRICS = '749749.1f4c123a04.js'
@@ -65,7 +66,7 @@ def patch(name, text, source, pet_assets):
         return swap(text, 'else p=en[17];let eE=p,e_=null;',
                     'else p=en[17];let eE=cscActivity().useRows(p,"mixed","project:"+em,eT),e_=null;')
     if name == SIDEBAR:
-        header = 'jvWi:(function(e,t,n){'
+        header = sidebar_header(text)
         text = swap(text, header, header + 'const cscActivity=()=>n("r6TF").cscActivity();')
         text = swap(text, 'let ej=K,eA=o._(iw.O,ej),',
                     'let ej=K,eA=cscActivity().useSections(o._(iw.O,ej)),')

@@ -83,6 +83,29 @@ class Archive:
     def read(self, entry):
         return self.owners[id(entry)].read(entry)
 
+    def _invalidate_code_cache(self, patches):
+        """Drop compiled CommonJS code for replaced scripts in the output only."""
+        files = self.tree['files']
+        index = files.get('.owl-cjs-cache.json')
+        if not index:
+            return
+        modified = {id(entry) for entry, _ in patches}
+        scripts = files['.vite']['files']['build']['files']
+        cache = json.loads(self.read(index))
+        removed = []
+        for name, entry in scripts.items():
+            key = '.vite/build/' + name
+            if id(entry) in modified and key in cache:
+                compiled = name + '.owl-cjs-cache'
+                if compiled not in scripts or digest(self.read(scripts[compiled])) != cache[key]:
+                    raise ValueError('Unexpected desktop code cache for ' + name)
+                removed.append(compiled)
+                del cache[key]
+        if removed:
+            for name in removed:
+                del scripts[name]
+            patches.append((index, json.dumps(cache, separators=(',', ':')).encode()))
+
     def write(self, destination, patches):
         """Stage every output before replacing anything; never follow destination symlinks."""
         destination = Path(destination)
@@ -91,6 +114,8 @@ class Archive:
         for target in targets.values():
             if target.is_symlink() or any(target.resolve() == a.path.resolve() for a in self.archives):
                 raise ValueError('The patched archive must be a separate regular file')
+        patches = list(patches)
+        self._invalidate_code_cache(patches)
         grouped = {a: [] for a in self.archives}
         seen = set()
         for entry, content in patches:

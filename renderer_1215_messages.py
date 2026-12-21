@@ -1,4 +1,4 @@
-"""Linux desktop 26.1215.41732 section menus, pet and transcript adapters."""
+"""Desktop 26.1215.41732 section menus, pet and transcript adapters."""
 import json
 
 from renderer_updates import add_pet_controls, section_colour_action, swap
@@ -49,11 +49,14 @@ def layout(text, helper, pet_assets):
             summon:()=>nE.r(v.appServices?.avatarOverlay?.toggle({open:true}))};
         }
     """
-    start = 'function cI(){let e,t,n,a,r,i,s=(0,p.c)(11)'
+    # The Windows compiler interchanged the listener and request names.
+    listener, request = ('cx', 'cI') if 'JrIJ:(function(e,t,n){' in text else ('cI', 'cx')
+    start = 'function ' + listener + '(){let e,t,n,a,r,i,s=(0,p.c)(11)'
     injected = helper + '\nconst cscPetAssets=' + json.dumps(pet_assets) + ';\n' + adapter
     text = swap(text, start, injected + start)
-    return swap(text, '(0,h.useEffect)(cx,i),null}function cx(){nE.r(v.appServices?.avatarOverlay?.requestOpenState())}',
-                '(0,h.useEffect)(cx,i),cscLayoutElement(h)}function cx(){nE.r(v.appServices?.avatarOverlay?.requestOpenState())}')
+    effect = f'(0,h.useEffect)({request},i),'
+    tail = '}' + 'function ' + request + '(){nE.r(v.appServices?.avatarOverlay?.requestOpenState())}'
+    return swap(text, effect + 'null' + tail, effect + 'cscLayoutElement(h)' + tail)
 
 
 def cloud_transcript(text, helper):

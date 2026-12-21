@@ -1,4 +1,5 @@
 """Exercise archive ownership, integrity, source protection and split-build invalidation."""
+from contextlib import nullcontext
 import hashlib
 import importlib
 import json
@@ -70,6 +71,26 @@ class SplitArchives(unittest.TestCase):
         else:
             yield node
 
+    def test_compiled_cache_is_removed_only_for_modified_code(self):
+        boot = '.vite/build/early-bootstrap.js'
+        other = '.vite/build/worker.js'
+        cache = '.owl-cjs-cache'
+        index = {key: hashlib.sha256(key.encode()).hexdigest() for key in (boot, other)}
+        fixture(self.app, {'.owl-cjs-cache.json': json.dumps(index).encode(),
+                           boot: b'bootstrap', other: b'worker',
+                           boot + cache: boot.encode(), other + cache: other.encode()})
+        original = self.app.read_bytes()
+        with Archive(self.app) as app:
+            scripts = app.tree['files']['.vite']['files']['build']['files']
+            app.write(self.out / 'app.asar', [(scripts['early-bootstrap.js'], b'new bootstrap')])
+        self.assertEqual(self.app.read_bytes(), original)
+        with Archive(self.out / 'app.asar') as patched:
+            files = patched.tree['files']
+            scripts = files['.vite']['files']['build']['files']
+            self.assertEqual(json.loads(patched.read(files['.owl-cjs-cache.json'])), {other: index[other]})
+            self.assertNotIn('early-bootstrap.js' + cache, scripts)
+            self.assertEqual(patched.read(scripts['worker.js' + cache]), other.encode())
+
     def test_monolithic_archives_keep_the_original_header_identity(self):
         fixture(self.app, {'package.json': b'package', 'webview/assets/chunk.js': b'inline'})
         with Archive(self.app) as app:
@@ -79,9 +100,17 @@ class SplitArchives(unittest.TestCase):
         self.assertFalse((self.out / 'webview.asar').exists())
 
     def test_destination_symlinks_and_in_place_writes_are_rejected(self):
-        (self.out / 'webview.asar').symlink_to(self.web)
+        link = self.out / 'webview.asar'
+        guard = nullcontext()
+        try:
+            link.symlink_to(self.web)
+        except OSError as exc:
+            if getattr(exc, 'winerror', None) != 1314:
+                raise
+            # Windows may restrict symlink creation to privileged accounts.
+            guard = patch.object(Path, 'is_symlink', lambda path: path == link)
         with Archive(self.app) as app:
-            with self.assertRaisesRegex(ValueError, 'separate regular file'):
+            with guard, self.assertRaisesRegex(ValueError, 'separate regular file'):
                 app.write(self.out / 'app.asar', [])
             with self.assertRaisesRegex(ValueError, 'separate regular file'):
                 app.write(self.app, [])

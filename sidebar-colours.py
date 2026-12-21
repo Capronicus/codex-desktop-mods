@@ -36,7 +36,7 @@ MOD_FILES = ('sidebar-colours.py', 'runtime_cache.py', 'asar.py', 'sidebar-colou
              'chat-details-preload.cjs', 'chat-details.js', 'chat-details-cloud.js',
              'renderer_updates.py', 'renderer-modules.json', 'chat-layout.js', 'sidebar-nesting.js', 'chat-word-animation.js', 'sidebar-views.js',
              'renderer_1215_rows.py', 'renderer_1215_projects.py', 'renderer_1215_messages.py',
-             'renderer_1215_activity.py', 'renderer-1215-inputs.json',
+             'renderer_1215_activity.py', 'renderer-1215-inputs.json', 'renderer-1215-windows-inputs.json',
              'renderer_1209_rows.py', 'renderer_1209_projects.py', 'renderer_1209_messages.py',
              'renderer_1209_activity.py', 'renderer-1209-inputs.json',
              'renderer_1201_rows.py', 'renderer_1201_projects.py', 'renderer_1201_messages.py',
@@ -290,7 +290,7 @@ def build_info():
     for name in MOD_FILES:
         source.update(name.encode() + b'\0')
         source.update((SOURCE / name).read_bytes().replace(b'\r\n', b'\n'))
-    return {'version': '0.18.0', 'build': source.hexdigest()[:12]}
+    return {'version': '0.18.1', 'build': source.hexdigest()[:12]}
 
 
 def add_cached_report(result, manifest):

@@ -1,4 +1,4 @@
-"""Linux 26.1215 sidebar rows, local menu and sidebar startup."""
+"""Linux and Windows 26.1215 sidebar rows, local menu and sidebar startup."""
 from mod_assets import asset_text
 from renderer_updates import swap
 
@@ -8,6 +8,12 @@ SECOND_ROW = '149610.4569c45ad9.js'
 ENTRIES = ROW  # Z5Uo and the primary cSic component now ship in one chunk.
 SIDEBAR = '542412.5cddeb7b56.js'
 CHUNKS = {PREFS, ROW, SECOND_ROW, SIDEBAR}
+
+
+def sidebar_header(text):
+    # The two reviewed 26.1215 packages differ in the sidebar factory ID.
+    windows = 'JeTn:(function(e,t,n){'
+    return windows if windows in text else 'jvWi:(function(e,t,n){'
 
 
 def preferences(text, source):
@@ -118,7 +124,8 @@ def patch(name, text, source, pet_assets):
     if name == SECOND_ROW:
         return row(text, True)
     if name == SIDEBAR:
-        start = 'function vr(e){let t,n,i,d,u,h=(0,r.c)(12),{contextualNavigation:f}=e'
+        name = 'vs' if sidebar_header(text).startswith('JeTn:') else 'vr'
+        start = 'function ' + name + '(e){let t,n,i,d,u,h=(0,r.c)(12),{contextualNavigation:f}=e'
         return swap(text, start, 'function cscSidebarMounted(){n("kpIY").sidebarColours()}' +
                     start.replace('{let ', '{c.useEffect(cscSidebarMounted,[]);let '))
     raise ValueError('Unknown sidebar chunk ' + name)

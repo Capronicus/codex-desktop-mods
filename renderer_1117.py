@@ -17,11 +17,13 @@ LINUX_1120_HEADER_DIGEST = 'c5d68b9ea6cf91b30a48c90b924ba2beace3d363c4fbd51f92df
 LINUX_1201_HEADER_DIGEST = 'e1fc402ce7715808019fce558753059c69552d11b1d76b79d1c81ef942e5528c'
 LINUX_1209_HEADER_DIGEST = '487da2a9b69e48aa21e5e6d301bb27192678f7c1e0b75484ae5d231d063e5c58'
 LINUX_1215_HEADER_DIGEST = '5f440ecf3424f7012d7f55dd0a67006c9008ccb372515d727f53b20836daf63a'
+WINDOWS_1215_HEADER_DIGEST = '97fa78898b36dbb8bc4745587ab5e221153cb456b3087ccc7cff52c9b5b08338'
 # Only these pinned hashes can select a split adapter. Similar filenames
 # are useful diagnostics but cannot select a patch.
 SPLIT_BUILDS = {
     LINUX_1201_HEADER_DIGEST: ('1201', '134139.5b191c4331.js'),
     LINUX_1215_HEADER_DIGEST: ('1215', None),
+    WINDOWS_1215_HEADER_DIGEST: ('1215-windows', None),
     LINUX_1209_HEADER_DIGEST: ('1209', None),  # Menu shares the primary row.
 }
 REVIEWED_BUILDS = (HEADER_DIGEST, WINDOWS_HEADER_DIGEST, LINUX_1120_HEADER_DIGEST, *SPLIT_BUILDS)
@@ -142,6 +144,21 @@ def is_profile_candidate(tree, header_digest):
     return len(candidates.intersection(name.split('.')[0] for name in async_files)) >= 2
 
 
+def split_inputs(source, build):
+    """Reuse the shared renderer inputs, replacing only reviewed platform differences."""
+    base, _, platform = build.partition('-')
+    proof = json.loads((source / f'renderer-{base}-inputs.json').read_text(encoding='utf-8'))
+    if platform:
+        overlay = json.loads((source / f'renderer-{build}-inputs.json').read_text(encoding='utf-8'))
+        # A Windows bridge has its own complete set of desktop scripts.
+        for path in proof['requirements']['bridge']:
+            del proof['files'][path]
+        proof['requirements']['bridge'] = overlay.pop('bridge')
+        proof['files'].update(overlay.pop('files'))
+        proof.update(overlay)
+    return proof
+
+
 def plan(tree, read, source, header_digest):
     import renderer_1117_activity as activity
     from mod_assets import asset_text
@@ -182,15 +199,17 @@ def plan(tree, read, source, header_digest):
         proof['loader_code'].update(linux['loader_code'])
         paths.update(linux['paths'])
     if header_digest in SPLIT_BUILDS:
-        build, chat_menu_chunk = SPLIT_BUILDS[header_digest]
+        variant, chat_menu_chunk = SPLIT_BUILDS[header_digest]
+        build = variant.partition('-')[0]
         rows, projects, messages, activity = (
             importlib.import_module(f'renderer_{build}_{part}')
             for part in ('rows', 'projects', 'messages', 'activity'))
         if chat_menu_chunk is None:
             chat_menu_chunk, menu_transform = rows.ROW, rows.chat_menu
-        proof = json.loads((source / f'renderer-{build}-inputs.json').read_text(encoding='utf-8'))
+        proof = split_inputs(source, variant)
         if proof['header_sha256'] != header_digest:
-            raise ValueError('The split-archive Linux renderer proof does not match the desktop build')
+            raise ValueError('The split-archive renderer proof does not match the desktop build')
+        paths.update(proof.get('paths', {}))
     # Recent builds combine the primary row and its entries in one chunk.
     row_chunks = list(dict.fromkeys((rows.ROW, rows.ENTRIES)))
     if hasattr(rows, 'SECOND_ROW'):
