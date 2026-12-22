@@ -294,5 +294,19 @@
     ]
   },
   "loader_code": {},
-  "routing": {}
+  "routing": {},
+  "revisions": {
+    "1e0cd2e2b0f355dd8abb4925ca3f163a907c3f6e7f15e456638c78e87676f819": {
+      "origin": "Linux desktop 26.1215.61830",
+      "paths": {
+        "348410.eb8ef245d5.js": "348410.c5bac3507d.js",
+        "async/749749.1f4c123a04.js": "async/749749.7245df5785.js"
+      },
+      "files": {
+        "348410.eb8ef245d5.js": "65317548a6c9e95eb09d8c680904daa9a8083b4ae34b7c2ed4a2f7b7ee7810ef",
+        "async/749749.1f4c123a04.js": "4aebee83049fd8385d9addfd3aaac8868db44b3c2ca542b3ad0929ee99654535",
+        "web/index.html": "8ab2a5094c467cb5e6c4e36b7bbdf84518faa32f5e29ab155b63e36c46743bd6"
+      }
+    }
+  }
 }

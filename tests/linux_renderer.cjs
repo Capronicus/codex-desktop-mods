@@ -60,7 +60,8 @@ async function main() {
     const report=await page.evaluate(()=>window.localChatDetails.compatibility);
     assert.equal(report.state,'ready');
     assert.equal(report.features.filter(f=>f.state==='ready').length,27);
-    const checkReplyAndPet=['Linux desktop 26.1209.41427','Linux desktop 26.1215.41732'].includes(report.profile);
+    const checkReplyAndPet=['Linux desktop 26.1209.41427','Linux desktop 26.1215.41732',
+      'Linux desktop 26.1215.61830'].includes(report.profile);
     await require('./store-workflow.cjs').verifyWorkflow(endpoint,'Linux QA');
     // Check that the normal chat menu and the reply menu both reach the mod.
     await page.locator('[data-csc-chat-key]').first().click({button:'right'});

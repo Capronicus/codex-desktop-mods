@@ -17,11 +17,13 @@ LINUX_1120_HEADER_DIGEST = 'c5d68b9ea6cf91b30a48c90b924ba2beace3d363c4fbd51f92df
 LINUX_1201_HEADER_DIGEST = 'e1fc402ce7715808019fce558753059c69552d11b1d76b79d1c81ef942e5528c'
 LINUX_1209_HEADER_DIGEST = '487da2a9b69e48aa21e5e6d301bb27192678f7c1e0b75484ae5d231d063e5c58'
 LINUX_1215_HEADER_DIGEST = '5f440ecf3424f7012d7f55dd0a67006c9008ccb372515d727f53b20836daf63a'
+LINUX_1215_61830_HEADER_DIGEST = '1e0cd2e2b0f355dd8abb4925ca3f163a907c3f6e7f15e456638c78e87676f819'
 # Only these pinned hashes can select a split adapter. Similar filenames
 # are useful diagnostics but cannot select a patch.
 SPLIT_BUILDS = {
     LINUX_1201_HEADER_DIGEST: ('1201', '134139.5b191c4331.js'),
     LINUX_1215_HEADER_DIGEST: ('1215', None),
+    LINUX_1215_61830_HEADER_DIGEST: ('1215', None),
     LINUX_1209_HEADER_DIGEST: ('1209', None),  # Menu shares the primary row.
 }
 REVIEWED_BUILDS = (HEADER_DIGEST, WINDOWS_HEADER_DIGEST, LINUX_1120_HEADER_DIGEST, *SPLIT_BUILDS)
@@ -142,6 +144,15 @@ def is_profile_candidate(tree, header_digest):
     return len(candidates.intersection(name.split('.')[0] for name in async_files)) >= 2
 
 
+def split_profile(profile, header_digest):
+    """Keep adapter filenames stable across reviewed rebuilds of the same renderer."""
+    revision = profile.get('revisions', {}).get(header_digest)
+    if revision is None:
+        return profile
+    return {**profile, **revision, 'header_sha256': header_digest,
+            'files': {**profile['files'], **revision['files']}}
+
+
 def plan(tree, read, source, header_digest):
     import renderer_1117_activity as activity
     from mod_assets import asset_text
@@ -189,6 +200,8 @@ def plan(tree, read, source, header_digest):
         if chat_menu_chunk is None:
             chat_menu_chunk, menu_transform = rows.ROW, rows.chat_menu
         proof = json.loads((source / f'renderer-{build}-inputs.json').read_text(encoding='utf-8'))
+        proof = split_profile(proof, header_digest)
+        paths.update(proof.get('paths', {}))
         if proof['header_sha256'] != header_digest:
             raise ValueError('The split-archive Linux renderer proof does not match the desktop build')
     # Recent builds combine the primary row and its entries in one chunk.
