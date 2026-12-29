@@ -134,7 +134,7 @@ el('repair').onclick=()=>run(async()=>{
   await refresh();return result.content[0].text;
 });
 run(async()=>{
-  const host=await rpc('ui/initialize',{appInfo:{name:'Desktop maintenance',version:'0.18.0'},appCapabilities:{},protocolVersion:'2026-01-26'});
+  const host=await rpc('ui/initialize',{appInfo:{name:'Desktop maintenance',version:'0.18.1'},appCapabilities:{},protocolVersion:'2026-01-26'});
   theme(host.hostContext);send({method:'ui/notifications/initialized',params:{}});
   new ResizeObserver(()=>send({method:'ui/notifications/size-changed',params:{height:document.querySelector('main').offsetHeight}})).observe(document.querySelector('main'));
   await refresh();

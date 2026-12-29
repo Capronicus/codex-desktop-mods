@@ -24,6 +24,7 @@ class InstalledRenderer(unittest.TestCase):
     build = 'Linux desktop 26.1201.41126'
     adapters = 'renderer_1201_*.py'
     rows = renderer_1201_rows
+    isolated_input = None
 
     def open_archive(self):
         location = Path('/usr/lib/chatgpt/resources/app.asar')
@@ -65,7 +66,8 @@ class InstalledRenderer(unittest.TestCase):
 
     def test_changed_inputs_cannot_reuse_the_reviewed_build(self):
         archive = self.open_archive()
-        entry = archive.tree['files']['webview']['files']['assets']['files']['async']['files'][self.rows.ROW]
+        directory = archive.tree['files']['webview']['files']['assets']['files']['async']['files']
+        entry = directory[self.isolated_input or self.rows.ROW]
         changed = archive.read(entry) + b' /* changed input */'
         entry['integrity']['hash'] = hashlib.sha256(changed).hexdigest()
         report, edits = profile.plan(archive.tree, lambda e: changed if e is entry else archive.read(e), ROOT, archive.header_digest)

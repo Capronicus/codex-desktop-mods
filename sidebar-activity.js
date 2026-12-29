@@ -278,7 +278,16 @@ function createSidebarActivity(react,hooks,scope,native) {
         const keys=cscOrderChatSlots(s.itemKeys,key=>key,ranks,effectiveMode('section:'+s.id));
         return keys===s.itemKeys?s:{...s,itemKeys:keys};
       });
-      return ordered.some((s,i)=>s!==sections[i])?{...view,customSectionsState:{...view.customSectionsState,sections:ordered}}:view;
+      if(!ordered.some((s,i)=>s!==sections[i]))return view;
+      const result={...view,customSectionsState:{...view.customSectionsState,sections:ordered}};
+      // Newer desktops render a filtered list of references to the same sections.
+      // Keep that list in native order and never reinsert hidden sections.
+      if(view.visibleCustomSections===sections)result.visibleCustomSections=ordered;
+      else if(Array.isArray(view.visibleCustomSections)){
+        const replacements=new Map(sections.map((s,i)=>[s,ordered[i]]));
+        result.visibleCustomSections=view.visibleCustomSections.map(s=>replacements.get(s)??s);
+      }
+      return result;
     },[view,sections,records,tick]);
   }
   return {useRows,useSections};
