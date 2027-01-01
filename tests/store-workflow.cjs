@@ -55,7 +55,29 @@ async function verifyWorkflow(endpoint, projectName) {
     await inbox.getByRole('button',{name:'Needs my input',exact:true}).click();
     await inbox.locator('.inbox-link').filter({hasText:title}).waitFor();
     await inbox.getByRole('button',{name:'Finished since last visit'}).click();
-    await inbox.locator('.inbox-link').filter({hasText:/Project release report completed/i}).waitFor();
+    const report=inbox.locator('.inbox-link').filter({hasText:/Project release report completed/i});
+    try{
+      await report.waitFor();
+    }catch(error){
+      // Distinguish missing catalogue entries, a reset visit clock and late transcript writes.
+      // Only report metadata for the two disposable fixture threads.
+      const evidence=await page.evaluate(async ids=>{
+        const api=window.localChatDetails,live=window.cscGroupActivity.snapshot();
+        const data=await api.savedViewData({inbox:true});
+        const history=await api.projectInsights({op:'finished',threads:ids,refresh:true});
+        return {now:Date.now(),chats:ids.map(id=>{
+          const chat=data.chats.find(c=>c.id===id),project=chat?.project;
+          const owner=live.groups.find(g=>g.key.startsWith('project:') && g.members?.includes(id));
+          return {id,found:!!chat,project,owner:owner?.key,updated:chat?.updated,
+            since:window.cscProjectReview.visitStart(data.account,project),
+            stored:localStorage.getItem('codex.mods.project-visit.v1/'+data.account+'/'+project),
+            running:live.running.includes(id),waiting:live.waiting.some(w=>w.thread===id),
+            completed:history.rows.find(row=>row.thread===id)?.date};
+        }),skipped:history.skipped};
+      },[waiting,finished]);
+      console.error('Inbox fixture evidence:',JSON.stringify(evidence));
+      throw error;
+    }
     const choice=inbox.locator('.inbox-row input[type=checkbox]').first();
     await choice.check();
     await inbox.getByRole('button',{name:'Review move…'}).click();
