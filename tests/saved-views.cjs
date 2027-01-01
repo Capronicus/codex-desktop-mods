@@ -38,6 +38,7 @@ const {launchBrowser} = require('./browser.cjs');
     db.close();
     await write(path.join(state,'config.json'),{device:work,device_name:'Work'});
     await write(path.join(state,'delivery.json'),{device:work,chats,peers:{[home]:'Home'}});
+    require('../project-folders.cjs');
     const code = await fs.readFile(path.join(__dirname,'..','chat-details-main.cjs'),'utf8');
     let read,opened;
     const frame={url:'app://-/index.html'},event={sender:{mainFrame:frame},senderFrame:frame};

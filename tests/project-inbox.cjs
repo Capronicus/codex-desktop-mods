@@ -8,6 +8,26 @@ const source=file=>path.join(__dirname,'..',file);
 const [a,b,c,p,q,native,turn,device,other]=Array.from({length:9},()=>randomUUID());
 const scope=createHash('sha256').update('mine').digest('hex');
 const now=Date.now();
+require('../project-folders.cjs');
+test('Windows project folders match aliases, namespace paths and the closest unique parent',async()=>{
+  const lookups=[];
+  const folders=globalThis[Symbol.for('codex.mods.projectFolders')](path.win32,async root=>{
+    lookups.push(root);
+    return 'C:\\Users\\RunnerAdmin\\AppData\\Studio';
+  });
+  const short='C:\\Users\\RUNNER~1\\AppData\\Studio';
+  await folders.add(short,p);
+  assert.equal(folders.owner(short),p);
+  assert.equal(folders.owner('\\\\?\\C:\\Users\\runneradmin\\appdata\\studio\\art'),p);
+  assert.equal(folders.owner('c:/users/runneradmin/appdata/Studio-old'),null);
+  await folders.add('c:/users/runneradmin/appdata/studio/art',q);
+  assert.equal(folders.owner('C:/Users/RunnerAdmin/AppData/Studio/Art/assets'),q);
+  await folders.add('C:/Users/RunnerAdmin/AppData/Studio',q);
+  assert.equal(folders.owner('C:/Users/RunnerAdmin/AppData/Studio/other'),null);
+  await folders.add('\\\\server\\share\\DATA~1',p);
+  assert.equal(folders.owner('\\\\?\\UNC\\server\\share\\DATA~1\\dir'),p);
+  assert.deepEqual(lookups,[short]);
+});
 async function catalogue(dir){
   const write=(name,doc)=>fs.writeFile(path.join(dir,name),JSON.stringify(doc));
   const folder=path.join(dir,'studio');
@@ -101,6 +121,11 @@ test('inbox, project identities, batch review, active requests and scoped Recent
     const group=page.locator('[data-app-action-sidebar-project-list-id]');
     await group.evaluate(n=>n.setAttribute('aria-hidden','true'));await duplicate.waitFor();
     await group.evaluate(n=>n.removeAttribute('aria-hidden'));await duplicate.waitFor({state:'hidden'});
+    // During the collapse animation the project can still have measurable rows.
+    await group.evaluate(n=>n.setAttribute('data-app-action-sidebar-project-collapsed','true'));
+    await duplicate.waitFor();
+    await group.evaluate(n=>n.removeAttribute('data-app-action-sidebar-project-collapsed'));
+    await duplicate.waitFor({state:'hidden'});
     await page.evaluate(()=>{state.snoozed=state.waiting;state.waiting=[];window.dispatchEvent(new Event('csc-group-activity'));});
     assert.equal(await visible(),3);
     await clean.uncheck();await duplicate.waitFor();

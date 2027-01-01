@@ -3,6 +3,8 @@
 function installCleanerRecents(api,tools,menu){
   const setting='codex.mods.clean-recents.v1', marker='data-csc-repeat';
   const chat='[data-csc-chat-key]', recents='[data-sidebar-project-container-id="chats"]';
+  const collapsed='[hidden],[aria-hidden="true"],[data-app-action-sidebar-section-collapsed="true"],'+
+    '[data-app-action-sidebar-project-collapsed="true"]';
   const source='[data-app-action-sidebar-project-list-id],[data-csc-project-group],'+
     '[data-sidebar-project-container-id^="custom:"],[data-sidebar-project-container-id^="project:"],'+
     '[data-sidebar-project-container-id="pinned"],[data-app-action-sidebar-thread-pinned="true"],[data-csc-cloud-pinned="true"]';
@@ -48,7 +50,7 @@ function installCleanerRecents(api,tools,menu){
       const id=identity(row);
       if(!id)continue;
       if(!row.closest(recents)){
-        if(row.closest(source) && !row.closest('[hidden],[aria-hidden="true"],[data-app-action-sidebar-section-collapsed="true"]')
+        if(row.closest(source) && !row.closest(collapsed)
           && row.getClientRects().length && row.clientHeight && getComputedStyle(row).visibility==='visible')above.add(id);
         continue;
       }

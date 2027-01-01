@@ -32,7 +32,7 @@ const {randomUUID}=require('node:crypto'),{DatabaseSync}=require('node:sqlite'),
     await create(e,'Restarted','p',start(turns[4],1)+write('src/file.js',8)+done(turns[4],10)+start(turns[5],11));
     await create(f,'Question','p',start(turns[6],1)+rec(3,'response_item',{type:'function_call',name:'request_user_input',call_id:'req',arguments:JSON.stringify({questions:[{question:'Which shade?'}]})}));
     await create(g,'Mention only','p',start(turns[7],1)+rec(2,'event_msg',{type:'user_message',message:'See src/file.js'}));db.close();
-    for(const name of ['local-history-search.cjs','project-insights.cjs']){
+    for(const name of ['project-folders.cjs','local-history-search.cjs','project-insights.cjs']){
       const src=await fs.readFile(path.join(__dirname,'..',name),'utf8');
       Function('require','globalThis',src)(m=>m==='electron'?{ipcMain:{handle:(ch,fn)=>handlers.set(ch,fn)}}:require(m),globals);
     }

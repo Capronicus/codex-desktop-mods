@@ -84,6 +84,7 @@
     return {canonical,worktree,fileLocation,identity,mentions,edits};
   }
 
+  const makeProjectFolders=globalThis[Symbol.for('codex.mods.projectFolders')];
   function makeHistoryReader() {
     const evidence=makeFileEvidence();
     const fs = require('node:fs/promises'), native = require('node:fs');
@@ -95,28 +96,18 @@
     const roots = ['sessions', 'archived_sessions'];
     let snapshot, expires = 0;
 
-    function projectAt(paths,cwd) {
-      if(!cwd || !path.isAbsolute(cwd))return null;
-      let nearest=-1, selected=null;
-      for(const [root,id] of paths){
-        const relative=path.relative(root,cwd);
-        if(relative==='..' || relative.startsWith('..'+path.sep) || path.isAbsolute(relative))continue;
-        if(root.length>nearest){nearest=root.length;selected=id;}
-      }
-      return selected;
-    }
     async function metadata() {
       let db, state = {};
       try {
         state = JSON.parse(await fs.readFile(path.join(home,'.codex-global-state.json'),'utf8'));
       } catch { /* Optional on a fresh desktop. */ }
-      const projects = new Map(), keys = new Map(), paths = new Map(), result = new Map();
+      const projects = new Map(), keys = new Map(), paths = makeProjectFolders(), result = new Map();
       for (const [key, project] of Object.entries(state?.['local-projects'] || {})) {
         const name = project?.name || project?.label || (project?.rootPaths?.[0] && path.basename(project.rootPaths[0]));
         if (typeof name !== 'string') continue;
         for (const id of [key,project.chatGptBacking?.projectId,...(project.rootPaths||[])]) projects.set(id,name);
         for (const root of project.rootPaths || []) {
-          if (typeof root === 'string' && path.isAbsolute(root)) paths.set(path.resolve(root), key);
+          await paths.add(root,key);
         }
         const alias = state['app-server-project-id-by-legacy-project-id-by-host']?.['local:'+home]?.[key];
         if (alias) {projects.set(alias,name);keys.set(alias,key);}
@@ -128,7 +119,7 @@
         const select = ['id','name','title','cwd','project_id','archived','updated_at_ms','updated_at'].filter(f=>fields.has(f));
         for (const row of db.prepare('SELECT '+select.join(',')+' FROM threads').iterate()) {
           const assigned=state['thread-project-assignments']?.[row.id]?.projectId || row.project_id;
-          const projectId=keys.get(assigned)||assigned||projectAt(paths,row.cwd)||null;
+          const projectId=keys.get(assigned)||assigned||paths.owner(row.cwd);
           if (uuid.test(row.id)) result.set(row.id, {
             projectId,cwd:row.cwd,
             title:String(row.name || row.title || '').slice(0,300),
@@ -259,7 +250,7 @@
         if (row.type==='session_meta') {
           fork=header(row,entry);
           if (typeof p.cwd==='string' && path.isAbsolute(p.cwd)) cwd=checkout=p.cwd;
-          if(!projectId && cwd)projectId=projectAt(entry.projectRoots,cwd);
+          if(!projectId && cwd)projectId=entry.projectRoots.owner(cwd);
           if(!project)project=entry.projectNames?.get(projectId) || (cwd && path.basename(cwd)) || '';
           return;
         }
@@ -620,7 +611,7 @@
   const pending=new Map(), clients=new WeakSet();
   function service(){
     if(worker) return worker;
-    const next=new Worker(makeFileEvidence.toString()+'\n'+makeHistoryReader.toString()+'\n('+historyWorker.toString()+')();',{eval:true});
+    const next=new Worker(makeProjectFolders.toString()+'\n'+makeFileEvidence.toString()+'\n'+makeHistoryReader.toString()+'\n('+historyWorker.toString()+')();',{eval:true});
     worker=next;
     next.on('message',m=>{const p=pending.get(m.id);if(!p)return;pending.delete(m.id);if(!pending.size)next.unref();if(m.error)p.reject(Error(m.error));else p.resolve(m.value);});
     function stopped(){if(worker!==next)return;worker=null;for(const p of pending.values())p.reject(Error('History search stopped. Search again.'));pending.clear();}

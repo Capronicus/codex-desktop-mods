@@ -12,7 +12,7 @@ on:
       - 'tests/**'
       - '.github/workflows/windows.yml'
   push:
-    branches: [main, codex/device-chat-actions, windows-port, codex/sidebar-palette, codex/chat-controls, codex/device-origins, codex/mod-controls, codex/pet-controls, codex/recover-desktop-metadata]
+    branches: [main, 'codex/release-*', codex/device-chat-actions, windows-port, codex/sidebar-palette, codex/chat-controls, codex/device-origins, codex/mod-controls, codex/pet-controls, codex/recover-desktop-metadata]
     tags: ['v*']
 permissions:
   contents: read

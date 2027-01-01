@@ -21,6 +21,33 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+class SplitDesktopProfiles(unittest.TestCase):
+    def test_store_revision_uses_its_own_complete_bridge(self):
+        base = json.loads((ROOT / 'renderer-1218-inputs.json').read_text(encoding='utf-8'))
+        store = profile.split_profile(base, profile.WINDOWS_1218_HEADER_DIGEST)
+        self.assertEqual(store['header_sha256'], profile.WINDOWS_1218_HEADER_DIGEST)
+        self.assertEqual(store['origin'], 'Microsoft Store x64 26.1218.14179.0')
+        bridge = set(store['requirements']['bridge'])
+        self.assertEqual(bridge, {p for p in store['files'] if p.startswith('desktop/')})
+        self.assertTrue({'desktop/preload.js', 'desktop/early-bootstrap.js'} <= bridge)
+        self.assertNotEqual(bridge, set(base['requirements']['bridge']))
+        for path in store['paths']:
+            self.assertNotEqual(store['files'][path], base['files'][path])
+        self.assertEqual(base['header_sha256'], profile.LINUX_1218_HEADER_DIGEST)
+        self.assertIs(profile.split_profile(base, 'unknown'), base)
+        self.assertNotIn('paths', base)
+
+    def test_ambiguous_sidebar_is_rejected(self):
+        from renderer_1218_rows import sidebar_binding
+        linux = 'MhBV:(function(e,t,n){'
+        store = 'RSO8:(function(e,t,n){'
+        self.assertEqual(sidebar_binding(linux), (linux, 'vr'))
+        self.assertEqual(sidebar_binding(store), (store, 'vs'))
+        for source in ('', linux + store):
+            with self.assertRaises(ValueError):
+                sidebar_binding(source)
+
+
 class FeaturePlans(unittest.TestCase):
     def setUp(self):
         self.mock = self.enterContext(ExitStack())
@@ -46,7 +73,7 @@ class FeaturePlans(unittest.TestCase):
         self.chunks = folders['async']
         (self.source/'renderer-1117-inputs.json').write_text(json.dumps(
             {'files':files,'requirements':requirements,'origin':'fixture','loader_code':{},'routing':{}}))
-        for name in ('chat-details-main.cjs','local-history-search.cjs','chat-review-tools.cjs','project-insights.cjs','saved-work-sessions.cjs','chat-details-preload.cjs'):
+        for name in ('project-folders.cjs','chat-details-main.cjs','local-history-search.cjs','chat-review-tools.cjs','project-insights.cjs','saved-work-sessions.cjs','chat-details-preload.cjs'):
             (self.source/name).write_text('/* '+name+' */')
         for adapter in (activity, rows, messages):
             self.mock.enter_context(patch.object(adapter, 'patch', lambda n, text, source, pets: text+'\n'+n))

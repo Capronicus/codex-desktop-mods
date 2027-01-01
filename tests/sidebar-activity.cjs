@@ -32,6 +32,16 @@ const view={entries:[...local.map(r=>({kind:'conversation',key:prefix+r.key})),{
 const sidebar=()=>render('sidebar',()=>activity.useSections(view));
 const keys=()=>Array.from(sidebar().customSectionsState.sections[0].itemKeys);
 assert.deepEqual(keys(),[g,project,prefix+b,page,prefix+c,prefix+a]);
+const hidden={id:'hidden',itemKeys:[]},other={id:'other',itemKeys:[]};
+const filteredView={...view,customSectionsState:{sections:[hidden,section,other]},visibleCustomSections:[other,section]};
+const visible=render('sidebar',()=>activity.useSections(filteredView)).visibleCustomSections;
+assert.deepEqual(Array.from(visible,s=>s.id),['other','s']);
+assert.deepEqual(Array.from(visible[1].itemKeys),keys());
+assert.equal(visible[0],other);
+assert.equal(filteredView.visibleCustomSections[1],section);
+assert.deepEqual(section.itemKeys,[prefix+c,project,g,page,prefix+a,prefix+b]);
+const fullView=render('sidebar',()=>activity.useSections({...view,visibleCustomSections:view.customSectionsState.sections}));
+assert.equal(fullView.visibleCustomSections,fullView.customSectionsState.sections);
 assert.equal(sidebar().layout,view.layout);assert.equal(sidebar().customSectionsState.collapsedSectionIds,view.customSectionsState.collapsedSectionIds);
 assert.equal(api.getMode('project:p'),'inherit');assert.equal(api.effectiveMode('project:p'),'activity');
 assert.equal(api.setMode('section:s','manual'),true);assert.equal(sidebar(),view);

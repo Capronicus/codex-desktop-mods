@@ -61,7 +61,7 @@ async function main() {
     assert.equal(report.state,'ready');
     assert.equal(report.features.filter(f=>f.state==='ready').length,27);
     const checkReplyAndPet=['Linux desktop 26.1209.41427','Linux desktop 26.1215.41732',
-      'Linux desktop 26.1215.61830'].includes(report.profile);
+      'Linux desktop 26.1215.61830','Linux desktop 26.1218.102019'].includes(report.profile);
     await require('./store-workflow.cjs').verifyWorkflow(endpoint,'Linux QA');
     // Check that the normal chat menu and the reply menu both reach the mod.
     await page.locator('[data-csc-chat-key]').first().click({button:'right'});
@@ -81,6 +81,13 @@ async function main() {
       });
       assert.ok(actions.includes('next-step') && actions.includes('outline'),'Native reply menu actions');
       console.log('PASS native reply actions.');
+    }
+    if(report.profile==='Linux desktop 26.1218.102019') {
+      await page.locator('[data-app-action-sidebar-project-label="Linux QA"]').first().click({button:'right'});
+      await page.getByRole('menuitem',{name:/^Project colour/}).click();
+      await page.locator('dialog.csc-picker[open]').getByRole('heading',{name:'Project colour'}).waitFor();
+      await page.keyboard.press('Escape');
+      console.log('PASS native project colour menu.');
     }
     await require('./renderer-colours.cjs').verifyColours(endpoint,'Linux QA');
     // Open the additional renderer last so the colour test reconnects to the main window.
