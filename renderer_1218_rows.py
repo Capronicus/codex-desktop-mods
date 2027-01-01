@@ -1,4 +1,4 @@
-"""Linux 26.1218 sidebar rows, local menu and sidebar startup."""
+"""Linux and Store 26.1218 sidebar rows, local menu and sidebar startup."""
 from mod_assets import asset_text
 from renderer_updates import swap
 
@@ -7,6 +7,16 @@ ROW = '509236.83f99fbcdc.js'
 ENTRIES = '652773.d341e6b571.js'
 SIDEBAR = '116919.ac21b963d0.js'
 CHUNKS = {PREFS, ROW, ENTRIES, SIDEBAR}
+
+
+def sidebar_binding(text):
+    # The same two pinned builds share the row code, but the Store's
+    # sidebar factory and mounting function have different names.
+    bindings = [('MhBV:(function(e,t,n){', 'vr'), ('RSO8:(function(e,t,n){', 'vs')]
+    found = [(header, mount) for header, mount in bindings if header in text]
+    if len(found) != 1:
+        raise ValueError('Unrecognised 26.1218 sidebar factory')
+    return found[0]
 
 
 def preferences(text, source):
@@ -105,7 +115,8 @@ def patch(name, text, source, pet_assets):
     if name == ENTRIES:
         return entries(text)
     if name == SIDEBAR:
-        start = 'function vr(e){let t,n,a,s=(0,i.c)(8),{contextualNavigation:u}=e'
+        _, mount = sidebar_binding(text)
+        start = 'function ' + mount + '(e){let t,n,a,s=(0,i.c)(8),{contextualNavigation:u}=e'
         return swap(text, start, 'function cscSidebarMounted(){n("tslf").sidebarColours()}' +
                     start.replace('{let ', '{d.useEffect(cscSidebarMounted,[]);let '))
     raise ValueError('Unknown sidebar chunk ' + name)

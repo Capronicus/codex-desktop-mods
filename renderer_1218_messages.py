@@ -1,4 +1,4 @@
-"""Linux desktop 26.1218.102019 section menus, pet and transcript adapters."""
+"""Linux and Store desktop 26.1218.102019 section menus, pet and transcript adapters."""
 import json
 
 from renderer_updates import add_pet_controls, section_colour_action, swap

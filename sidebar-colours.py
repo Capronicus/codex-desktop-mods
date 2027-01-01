@@ -278,12 +278,34 @@ def desktop_text():
     return subst(text, old, f'Exec=/usr/bin/python3 {qt_arg(INSTALL / "sidebar-colours.py")} launch %U\n{MARKER}')
 
 
+def runtime_sizes(target):
+    # Compare cached sizes on launch without rereading hundreds of MB of archives.
+    resources = target / 'resources'
+    if not all(runtime_cache.ordinary(p, stat.S_ISDIR) for p in (target, resources)):
+        raise ValueError('Expected an ordinary desktop copy.')
+    files = [target / 'ChatGPT', resources / 'app.asar']
+    if ARCHIVE.with_name('webview.asar').exists():
+        files.append(resources / 'webview.asar')
+    result = {}
+    for path in files:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or not info.st_size:
+            raise ValueError('Incomplete desktop copy.')
+        result[path.name] = info.st_size
+    return result
+
+
 def valid_runtime(target):
-    return ((target / 'ChatGPT').is_file() and os.access(target / 'ChatGPT', os.X_OK)
-            and (target / 'resources/app.asar').is_file()
-            and (not ARCHIVE.with_name('webview.asar').exists()
-                 or ((target / 'resources/webview.asar').is_file()
-                     and not (target / 'resources/webview.asar').is_symlink())))
+    try:
+        sizes = runtime_sizes(target)
+        manifest = target / 'resources/codex-mod-build.json'
+        if not runtime_cache.ordinary(manifest, stat.S_ISREG) or manifest.stat().st_size > 1024 * 1024:
+            return False
+        info = json.loads(manifest.read_text(encoding='utf-8'))
+        return (isinstance(info, dict) and info.get('sizes') == sizes
+                and os.access(target / 'ChatGPT', os.X_OK))
+    except (OSError, ValueError):
+        return False
 
 
 def build_info():
@@ -292,7 +314,7 @@ def build_info():
     for name in MOD_FILES:
         source.update(name.encode() + b'\0')
         source.update((SOURCE / name).read_bytes().replace(b'\r\n', b'\n'))
-    return {'version': '0.18.1', 'build': source.hexdigest()[:12]}
+    return {'version': '0.18.2', 'build': source.hexdigest()[:12]}
 
 
 def add_cached_report(result, manifest):
@@ -334,7 +356,8 @@ def runtime_for(before):
             if item.name not in ('app.asar', 'webview.asar'):
                 (resources / item.name).symlink_to(item)
         report = patch_archive(resources / 'app.asar')
-        (resources / 'codex-mod-build.json').write_text(json.dumps({**build_info(), 'compatibility': report}), encoding='utf-8')
+        manifest = {**build_info(), 'compatibility': report, 'sizes': runtime_sizes(stage)}
+        (resources / 'codex-mod-build.json').write_text(json.dumps(manifest), encoding='utf-8')
         if before != signature():
             raise ValueError('The desktop package changed while rebuilding the mods. Try again after the update finishes.')
         target = CACHE / ('runtime-' + revision + '-' + Path(tmp).name)

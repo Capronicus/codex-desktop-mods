@@ -19,6 +19,7 @@ LINUX_1209_HEADER_DIGEST = '487da2a9b69e48aa21e5e6d301bb27192678f7c1e0b75484ae5d
 LINUX_1215_HEADER_DIGEST = '5f440ecf3424f7012d7f55dd0a67006c9008ccb372515d727f53b20836daf63a'
 LINUX_1215_61830_HEADER_DIGEST = '1e0cd2e2b0f355dd8abb4925ca3f163a907c3f6e7f15e456638c78e87676f819'
 LINUX_1218_HEADER_DIGEST = '5efd6a9c206583942ef36917d389b8e935c1fa7d20c27e6525358c1e557e8c22'
+WINDOWS_1218_HEADER_DIGEST = '631b7b666339f78bd4394ec5c6ca55e3a53b1d59b0b0efb3d51cf0d9bbf93b15'
 # Only these pinned hashes can select a split adapter. Similar filenames
 # are useful diagnostics but cannot select a patch.
 SPLIT_BUILDS = {
@@ -26,6 +27,7 @@ SPLIT_BUILDS = {
     LINUX_1215_HEADER_DIGEST: ('1215', None),
     LINUX_1215_61830_HEADER_DIGEST: ('1215', None),
     LINUX_1218_HEADER_DIGEST: ('1218', None),
+    WINDOWS_1218_HEADER_DIGEST: ('1218', None),
     LINUX_1209_HEADER_DIGEST: ('1209', None),  # Menu shares the primary row.
 }
 REVIEWED_BUILDS = (HEADER_DIGEST, WINDOWS_HEADER_DIGEST, LINUX_1120_HEADER_DIGEST, *SPLIT_BUILDS)
@@ -151,8 +153,15 @@ def split_profile(profile, header_digest):
     revision = profile.get('revisions', {}).get(header_digest)
     if revision is None:
         return profile
+    files = profile['files']
+    requirements = profile['requirements']
+    if 'bridge' in revision:
+        # Store builds share the renderer but ship a different main process.
+        # Replace the entire bridge set, including files absent on Windows.
+        files = {path: digest for path, digest in files.items() if not path.startswith('desktop/')}
+        requirements = {**requirements, 'bridge': revision['bridge']}
     return {**profile, **revision, 'header_sha256': header_digest,
-            'files': {**profile['files'], **revision['files']}}
+            'requirements': requirements, 'files': {**files, **revision['files']}}
 
 
 def plan(tree, read, source, header_digest):
@@ -205,7 +214,7 @@ def plan(tree, read, source, header_digest):
         proof = split_profile(proof, header_digest)
         paths.update(proof.get('paths', {}))
         if proof['header_sha256'] != header_digest:
-            raise ValueError('The split-archive Linux renderer proof does not match the desktop build')
+            raise ValueError('The split-archive renderer proof does not match the desktop build')
     # Recent builds combine the primary row and its entries in one chunk.
     row_chunks = list(dict.fromkeys((rows.ROW, rows.ENTRIES)))
     if hasattr(rows, 'SECOND_ROW'):

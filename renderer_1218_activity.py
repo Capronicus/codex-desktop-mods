@@ -1,4 +1,5 @@
 """Activity ordering and pending requests for the 26.1218 native sidebar."""
+from renderer_1218_rows import sidebar_binding
 from renderer_updates import swap
 
 METRICS = '509236.83f99fbcdc.js'
@@ -70,7 +71,7 @@ def patch(name, text, source, pet_assets):
         return swap(text, 'else S=en[17];let eN=S,eE=null;',
                     'else S=en[17];let eN=cscActivity().useRows(S,"mixed","project:"+ep,eT),eE=null;')
     if name == SIDEBAR:
-        header = 'MhBV:(function(e,t,n){'
+        header = sidebar_binding(text)[0]
         text = swap(text, header, header + 'const cscActivity=()=>n("OLp1").cscActivity();')
         text = swap(text, 'let N=c.y(t);w[2]!==N?(n=dr.x(N),',
                     'let N=cscActivity().useRows(c.y(t),"projectTasks",O);w[2]!==N?(n=dr.x(N),')

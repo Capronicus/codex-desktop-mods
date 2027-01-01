@@ -7,7 +7,7 @@ All three plugins support optional **reported activations**. After a successful 
 
 Unofficial mods for the Windows and Linux ChatGPT desktop apps with Codex. They colour sidebar titles, add timestamps and token counts, and give wide chats more room with a dock for your selected pet.
 
-The Windows patch includes renderer checks for the x64 Microsoft Store package `OpenAI.Codex 26.1117.4957.0` and supports the earlier `26.1103.4239.0` package. Tested with Linux desktop builds `26.1027.51404`, `26.1029.61003`, `26.1103.31037`, `26.1103.32239`, `26.1103.60933`, `26.1117.41037`, `26.1120.50957`, `26.1201.41126`, `26.1209.41427`, `26.1215.41732`, `26.1215.61830` and `26.1218.102019` installed at `/usr/lib/chatgpt`. The visual mods install together. For chat history across computers, install **Codex Chat Sync** separately from the same marketplace.
+The Windows patch includes renderer checks for the x64 Microsoft Store package `OpenAI.Codex 26.1218.14179.0` and supports the earlier `26.1117.4957.0` and `26.1103.4239.0` packages. Tested with Linux desktop builds `26.1027.51404`, `26.1029.61003`, `26.1103.31037`, `26.1103.32239`, `26.1103.60933`, `26.1117.41037`, `26.1120.50957`, `26.1201.41126`, `26.1209.41427`, `26.1215.41732`, `26.1215.61830` and `26.1218.102019` installed at `/usr/lib/chatgpt`. The visual mods install together. For chat history across computers, install **Codex Chat Sync** separately from the same marketplace.
 
 ## Organising chats in 0.18.0
 
@@ -150,7 +150,7 @@ Read the [setup and conflict recovery guide](plugins/chat-sync/README.md).
 
 ## Windows
 
-The launcher discovers the registered Microsoft Store package and stages a private app copy under `%LOCALAPPDATA%\OpenAI\Capronicus\CodexDesktopMods`. Allow several GB of free space. It updates the archive integrity hash in the copied executable, which changes its Microsoft Store signature. The signed Store installation stays available through the original **ChatGPT** shortcut. Computers managed by an application-control policy may block the modified copy.
+The launcher discovers the registered Microsoft Store package and stages a private app copy under `%LOCALAPPDATA%\OpenAI\Capronicus\CodexDesktopMods`. Allow several GB of free space. It verifies the original archive headers and updates their integrity records in the copied executable. For split packages it checks both `app.asar` and `webview.asar`. Modifying the copy invalidates its Microsoft Store signature. The signed Store installation stays available through the original **ChatGPT** shortcut. Computers managed by an application-control policy may block the modified copy.
 
 Starting **ChatGPT (Desktop Mods)** checks for Store updates, rebuilds a compatible copy, and starts it with the installed package identity. An incompatible update opens the standard app and reports the reason. To remove the shortcut and cache, quit the modded app and ask the plugin to **Remove the desktop mods**.
 
@@ -197,6 +197,8 @@ python3 sidebar-colours.py install
 Fully quit ChatGPT, then reopen **ChatGPT** from your applications menu. The launcher runs the patched copy under your user cache. Your colours stay in the desktop profile. To upgrade from an earlier release, run the same install command from the new download once.
 
 ## Linux desktop updates
+
+The launcher checks the cached executable and archive sizes against the saved build manifest. It rebuilds a missing or truncated copy on the next launch.
 
 After the package manager updates ChatGPT, open **ChatGPT** from the applications menu as usual. On the first launch, the mods check the new package and rebuild the cached copy if the required app components are compatible. Later launches reuse that copy.
 

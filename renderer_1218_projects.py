@@ -1,4 +1,5 @@
-"""Linux desktop 26.1218 project menus and ChatGPT sidebar rows."""
+"""Linux and Store desktop 26.1218 project menus and ChatGPT sidebar rows."""
+from renderer_1218_rows import sidebar_binding
 from renderer_updates import swap
 
 SIDEBAR = '116919.ac21b963d0.js'
@@ -22,7 +23,7 @@ def local_projects(text):
     text = swap(text, 'actions:h,icon:p,label:l}),m[20]=l',
                 'actions:h,icon:p,label:(0,r.jsx)("span",{"data-csc-project-label":"",'
                 'children:l})}),m[20]=l')
-    text = menu_helper(text, 'MhBV:(function(e,t,n){')
+    text = menu_helper(text, sidebar_binding(text)[0])
     # Pass the ID into the menu builder. Its local t holds section items.
     start = ']}({archiveEnabled:lu.o(e.get,r),removeEnabled:'
     text = swap(text, start, start.replace('archiveEnabled:', 'cscId:t.projectId,archiveEnabled:'))

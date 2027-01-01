@@ -93,6 +93,25 @@ class UpdateTests(unittest.TestCase):
         (installer.INSTALL/'runtime.json').write_text('{')
         self.assertEqual(self.launches(), [replacement])
 
+    def test_damaged_runtime_is_rebuilt_even_if_its_revision_matches(self):
+        for name in ('resources/app.asar', 'resources/codex-mod-build.json', 'ChatGPT'):
+            with self.subTest(name=name):
+                current, = self.launches()
+                damaged = current.parent / name
+                damaged.write_bytes(b'x')
+                self.assertFalse(installer.valid_runtime(current.parent))
+                replacement, = self.launches()
+                self.assertNotEqual(replacement, current)
+                self.assertNotEqual(replacement, installer.SYSTEM / 'ChatGPT')
+                self.assertTrue(installer.valid_runtime(replacement.parent))
+        copied = replacement.parent / 'resources/app.asar'
+        stock = self.archive.read_bytes()
+        copied.unlink()
+        copied.symlink_to(self.archive)
+        self.assertFalse(installer.valid_runtime(replacement.parent))
+        self.assertNotEqual(self.launches(), [replacement])
+        self.assertEqual(self.archive.read_bytes(), stock)
+
     def test_failed_rebuild_does_not_commit(self):
         meta = (installer.INSTALL/'runtime.json').read_bytes()
         self.archive.write_bytes(b'four')

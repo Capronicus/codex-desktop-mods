@@ -45,7 +45,10 @@ def main():
     incomplete.mkdir(parents=True)
     (incomplete / 'partial-install').touch()
     print(mods.apply(), flush=True)
-    assert mods.status()['patch_state'] == 'ready'
+    status = mods.status()
+    assert status['patch_state'] == 'ready', status
+    features = status['compatibility']['features']
+    assert len(features) == 27 and all(f['state'] == 'ready' for f in features), features
     assert not (incomplete / 'partial-install').exists()
     runtime = mods.runtime(*pkg, mods.data_dir())
     exe = runtime / mods.EXE

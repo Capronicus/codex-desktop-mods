@@ -76,8 +76,12 @@ class WindowsModsTests(unittest.TestCase):
 
     def write_package(self, value):
         archive(self.app / mods.ASAR, value)
-        h = mods.asar_hash(self.app / mods.ASAR)
-        binding = json.dumps([{'file':r'resources\app.asar', 'alg':'SHA256','value':h}], separators=(',',':'))
+        self.bind_archives()
+
+    def bind_archives(self):
+        records = [{'file': 'resources\\' + name.name, 'alg': 'SHA256', 'value': mods.asar_hash(self.app / name)}
+                   for name in mods.archives(self.app)]
+        binding = json.dumps(records, separators=(',', ':'))
         self.executable.write_bytes(b'MZfixture' + binding.encode())
 
     def test_update_and_original(self):
@@ -102,11 +106,13 @@ class WindowsModsTests(unittest.TestCase):
 
     def test_split_revision_and_stale_cached_outputs(self):
         archive(self.app / mods.WEBVIEW, 'webview')
+        self.bind_archives()
         with patch.object(mods.patcher, 'patch_archive', side_effect=lambda dest, **kw: archive(dest, 'patched')), \
              patch.object(mods, 'running_copy', return_value=False), patch.object(mods, 'data_dir', return_value=self.cache), \
              patch.object(mods, 'package', return_value=(self.app, '1')), patch.object(mods, 'shortcut_kind', return_value='mod'):
             first = mods.runtime(self.app, '1', self.cache)
             archive(self.app / mods.WEBVIEW, 'webview two')
+            self.bind_archives()
             second = mods.runtime(self.app, '1', self.cache)
             self.assertNotEqual(first, second)
             self.assertEqual(mods.status()['patch_state'], 'ready')
@@ -116,6 +122,40 @@ class WindowsModsTests(unittest.TestCase):
             self.assertTrue((second / mods.WEBVIEW).is_file())
             (second / '.complete').write_text('wrong')
             self.assertEqual(mods.status()['patch_state'], 'needs_refresh')
+
+    def test_both_archive_records_match_staged_files(self):
+        archive(self.app / mods.WEBVIEW, 'webview')
+        self.bind_archives()
+        original = self.executable.read_bytes()
+
+        def patch_both(dest, **kw):
+            archive(dest, 'patched app')
+            archive(dest.with_name('webview.asar'), 'patched webview')
+
+        with patch.object(mods.patcher, 'patch_archive', side_effect=patch_both):
+            dest = mods.runtime(self.app, '1', self.cache)
+        data = (dest / mods.EXE).read_bytes()
+        self.assertEqual(len(data), len(original))
+        self.assertEqual(original, self.executable.read_bytes())
+        records = json.loads(data[len(b'MZfixture'):])
+        for record, name in zip(records, (mods.ASAR, mods.WEBVIEW), strict=True):
+            self.assertEqual(record['value'], mods.asar_hash(dest / name))
+            self.assertNotEqual(record['value'], mods.asar_hash(self.app / name))
+
+    def test_missing_or_mismatched_second_record_is_rejected(self):
+        single = self.executable.read_bytes()
+        archive(self.app / mods.WEBVIEW, 'webview')
+        self.bind_archives()
+        both = self.executable.read_bytes()
+        wrong = both.replace(mods.asar_hash(self.app / mods.WEBVIEW).encode(), b'0' * 64)
+        for binding in (single, wrong, both + both):
+            with self.subTest(binding=binding), patch.object(mods.patcher, 'patch_archive',
+                                                            side_effect=lambda dest, **kw: archive(dest, 'patched')):
+                self.executable.write_bytes(binding)
+                with self.assertRaisesRegex(ValueError, 'do not match'):
+                    mods.runtime(self.app, '1', self.cache)
+                self.assertEqual(self.executable.read_bytes(), binding)
+                self.assertFalse(list((self.cache / 'runtimes').glob('*/.complete')))
 
     def test_upgrade_preserves_previous_and_skips_running_copies(self):
         with patch.object(mods.patcher, 'patch_archive', side_effect=lambda dest, **kw: archive(dest, 'patched')):
@@ -136,6 +176,7 @@ class WindowsModsTests(unittest.TestCase):
 
     def test_webview_update_during_copy_does_not_publish(self):
         archive(self.app / mods.WEBVIEW, 'webview')
+        self.bind_archives()
         def change(dest, **kw):
             archive(dest, 'patched')
             archive(self.app / mods.WEBVIEW, 'changed while building')

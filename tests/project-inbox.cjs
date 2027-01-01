@@ -101,6 +101,11 @@ test('inbox, project identities, batch review, active requests and scoped Recent
     const group=page.locator('[data-app-action-sidebar-project-list-id]');
     await group.evaluate(n=>n.setAttribute('aria-hidden','true'));await duplicate.waitFor();
     await group.evaluate(n=>n.removeAttribute('aria-hidden'));await duplicate.waitFor({state:'hidden'});
+    // During the collapse animation the project can still have measurable rows.
+    await group.evaluate(n=>n.setAttribute('data-app-action-sidebar-project-collapsed','true'));
+    await duplicate.waitFor();
+    await group.evaluate(n=>n.removeAttribute('data-app-action-sidebar-project-collapsed'));
+    await duplicate.waitFor({state:'hidden'});
     await page.evaluate(()=>{state.snoozed=state.waiting;state.waiting=[];window.dispatchEvent(new Event('csc-group-activity'));});
     assert.equal(await visible(),3);
     await clean.uncheck();await duplicate.waitFor();
