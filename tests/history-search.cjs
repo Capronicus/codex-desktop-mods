@@ -40,7 +40,8 @@ const {randomUUID}=require('node:crypto');
     const outside=path.join(home,'unrelated.jsonl');await fs.writeFile(outside,body('turn_context',{turn_id:turn})+user('private-unrelated'));
     if(process.platform!=='win32') await fs.symlink(outside,path.join(path.dirname(archived),'rollout-symlink-'+external+'.jsonl'));
     const handlers=new Map();
-    const source=await fs.readFile(path.join(__dirname,'../local-history-search.cjs'),'utf8');
+    const source=await fs.readFile(path.join(__dirname,'../project-folders.cjs'),'utf8')+'\n'+
+      await fs.readFile(path.join(__dirname,'../local-history-search.cjs'),'utf8');
     const object={};
     Function('require','globalThis',source)(m=>m==='electron'?{ipcMain:{handle:(channel,callback)=>handlers.set(channel,callback)}}:require(m),object);
     const handler=handlers.get('local-history:search'), fileHistory=handlers.get('local-history:file');

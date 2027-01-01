@@ -45,7 +45,7 @@ MOD_FILES = ('sidebar-colours.py', 'runtime_cache.py', 'asar.py', 'sidebar-colou
              'renderer_1201_activity.py', 'renderer-1201-inputs.json', 'renderer_1120_rows.py', 'renderer_1120_projects.py', 'renderer_1120_messages.py',
              'renderer_1120_activity.py', 'renderer-1120-inputs.json', 'renderer_1117.py', 'renderer_1117_messages.py', 'renderer_1117_projects.py', 'renderer_1117_rows.py',
              'mod_assets.py', 'renderer-1117-inputs.json', 'renderer-1117-windows-inputs.json',
-             'local-history-search.cjs', 'chat-history-search.js',
+             'project-folders.cjs', 'local-history-search.cjs', 'chat-history-search.js',
              'chat-review-tools.cjs', 'chat-review-tools.js', 'renderer_1117_activity.py', 'sidebar-activity.js',
              'group-chat-tools.js', 'project-insights.cjs', 'project-insights.js', 'project-inbox.js',
              'saved-work-sessions.cjs', 'saved-work-sessions.js')

@@ -1,4 +1,4 @@
-// Exercises the same three main-process modules used by the patched desktop.
+// Exercises the same main-process modules used by the patched desktop.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -32,7 +32,7 @@ const {randomUUID} = require('node:crypto');
     const frame={url:'app://-/index.html'}, event={senderFrame:frame,sender:{mainFrame:frame}};
     const load=id=>id==='electron'?{ipcMain:{handle:(key,value)=>handlers.set(key,value)},app}:require(id);
     const scope = {};
-    const modules=['chat-details-main.cjs','local-history-search.cjs','chat-review-tools.cjs'];
+    const modules=['project-folders.cjs','chat-details-main.cjs','local-history-search.cjs','chat-review-tools.cjs'];
     async function init(which) {
       for (const name of which) new Function('require','process','globalThis',await fs.readFile(path.join(root,name),'utf8'))(load,{env:{CODEX_HOME:home}},scope);
     }

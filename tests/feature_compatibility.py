@@ -73,7 +73,7 @@ class FeaturePlans(unittest.TestCase):
         self.chunks = folders['async']
         (self.source/'renderer-1117-inputs.json').write_text(json.dumps(
             {'files':files,'requirements':requirements,'origin':'fixture','loader_code':{},'routing':{}}))
-        for name in ('chat-details-main.cjs','local-history-search.cjs','chat-review-tools.cjs','project-insights.cjs','saved-work-sessions.cjs','chat-details-preload.cjs'):
+        for name in ('project-folders.cjs','chat-details-main.cjs','local-history-search.cjs','chat-review-tools.cjs','project-insights.cjs','saved-work-sessions.cjs','chat-details-preload.cjs'):
             (self.source/name).write_text('/* '+name+' */')
         for adapter in (activity, rows, messages):
             self.mock.enter_context(patch.object(adapter, 'patch', lambda n, text, source, pets: text+'\n'+n))

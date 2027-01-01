@@ -458,25 +458,10 @@
       for (const [key,record] of Object.entries(layout['local-projects'] || {}))
         if (idPattern.test(key)) projects[key] = record.name || key;
       const inbox=inboxAccount?inboxContext(layout,cfg,inboxAccount):null;
-      const roots=new Map(),projectless=new Set(list(layout['projectless-thread-ids']));
-      const normal=p=>process.platform==='win32'?p.toLowerCase():p;
+      const folders=makeProjectFolders(),projectless=new Set(list(layout['projectless-thread-ids']));
       for(const [key,p] of Object.entries(layout['local-projects']||{})){
         if(!idPattern.test(key))continue;
-        for(const folder of list(p?.rootPaths)){
-          if(typeof folder!=='string'||!path.isAbsolute(folder))continue;
-          const root=normal(path.resolve(folder));
-          roots.set(root,roots.has(root) && roots.get(root)!==key?null:key);
-        }
-      }
-      function folderOwner(cwd){
-        if(!roots.size || typeof cwd!=='string' || !path.isAbsolute(cwd))return null;
-        let dir=normal(path.resolve(cwd));
-        for(;;){
-          if(roots.has(dir))return roots.get(dir);
-          const parent=path.dirname(dir);
-          if(parent===dir)return null;
-          dir=parent;
-        }
+        for(const folder of list(p?.rootPaths))await folders.add(folder,key);
       }
       const catalog = path.join(home,'state_5.sqlite');
       const chats = [];
@@ -517,7 +502,7 @@
             if (!idPattern.test(row.id) || row.source?.includes('subagent')) continue;
             const assignment = layout['thread-project-assignments']?.[row.id];
             const assigned=assignment?.projectId || row.project_id;
-            const project=assigned?(stable.get(assigned)||assigned):projectless.has(row.id)?null:folderOwner(row.cwd);
+            const project=assigned?(stable.get(assigned)||assigned):projectless.has(row.id)?null:folders.owner(row.cwd);
             if(compact){chats.push({id:row.id,project});continue;}
             const receipt = current && !privateChats.has(row.id) ? receipts.chats?.[row.id] : null;
             const received = receipt?.received_by || [], busy = receipt?.waiting_on || [];
@@ -582,7 +567,8 @@
   function catalogueService(){
     if(catalogueThread)return catalogueThread;
     const {Worker}=require('node:worker_threads');
-    const worker=new Worker('('+catalogueWorker.toString()+')();',{eval:true,workerData:{home}});
+    const makeProjectFolders=globalThis[Symbol.for('codex.mods.projectFolders')];
+    const worker=new Worker(makeProjectFolders.toString()+'\n('+catalogueWorker.toString()+')();',{eval:true,workerData:{home}});
     catalogueThread=worker;
     function stopped(){
       if(catalogueThread!==worker)return;

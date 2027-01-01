@@ -4,6 +4,7 @@ import json
 import mmap
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -121,8 +122,18 @@ def main():
                     page = next((t for t in tabs if t.get('url','').startswith('app://-/index.html')),None)
                     if page:
                         print('Started real modded desktop renderer in registered package context.',flush=True)
-                        subprocess.run(['node',str(Path(__file__).with_name('windows_renderer.cjs')),
-                                        page['webSocketDebuggerUrl']],check=True,timeout=240)
+                        try:
+                            subprocess.run(['node',str(Path(__file__).with_name('windows_renderer.cjs')),
+                                            page['webSocketDebuggerUrl']],check=True,timeout=240)
+                        except subprocess.CalledProcessError:
+                            # This runner owns only the two disposable fixture chats.
+                            catalog = home/'state_5.sqlite'
+                            if catalog.is_file():
+                                with sqlite3.connect(catalog.as_uri()+'?mode=ro', uri=True) as db:
+                                    paths = db.execute('SELECT DISTINCT cwd FROM threads LIMIT 2').fetchall()
+                                db.close()
+                                print('Fixture root, resolved root and chat paths:', tmp, str(Path(tmp).resolve()), paths)
+                            raise
                         return
                 time.sleep(1)
             raise RuntimeError('Modded renderer did not start: ' + str([u.split('?')[0] for u in urls]))
